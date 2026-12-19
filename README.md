@@ -74,3 +74,7 @@ Pushing a `v*` tag builds the exe on GitHub Actions and attaches it to a release
 Mabat isn't endorsed by Riot Games and doesn't reflect the views or opinions of Riot Games or anyone officially involved in producing or managing Riot Games properties. Riot Games and all associated properties are trademarks or registered trademarks of Riot Games, Inc.
 
 Riot's local and player APIs are not officially documented or supported for third-party apps. Use at your own risk.
+
+### AI-assisted development
+
+Parts of this project were written with the help of AI coding assistants (Claude Opus and Qwen 4). All code has been reviewed and tested by a human, but bugs are possible. Please report any problems you find in an issue.
