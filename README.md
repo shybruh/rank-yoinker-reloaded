@@ -5,8 +5,7 @@
 <h1 align="center">Mabat</h1>
 
 <p align="center">
-  See who you're playing with in VALORANT: ranks, peaks, recent form and parties, for both teams.<br>
-  A Rust rewrite of <a href="https://github.com/mdevio/VALORANT-rank-yoinker">VALORANT rank yoinker</a> with a native UI.
+  See who you're playing with in VALORANT: ranks, peaks, recent form and parties, for both teams.
 </p>
 
 <p align="center">
