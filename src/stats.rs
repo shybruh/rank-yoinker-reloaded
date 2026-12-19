@@ -1,0 +1,179 @@
+//! Per-player competitive data: current/previous/peak rank, win rate, and
+//! stats from the most recent competitive match (HS%, K/D, RR delta).
+
+use std::collections::HashMap;
+
+use serde_json::Value;
+
+use crate::assets::{BEFORE_ASCENDANT_SEASONS, Seasons};
+use crate::riot::RiotClient;
+
+#[derive(Debug, Clone, Default)]
+pub struct RankInfo {
+    pub tier: u32,
+    pub rr: u32,
+    pub leaderboard: u32,
+    pub prev_tier: u32,
+    pub peak_tier: u32,
+    pub peak_label: String,
+    pub winrate: Option<u32>,
+    pub games: u32,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct MatchStats {
+    pub hs: Option<u32>,
+    pub kd: Option<f32>,
+    pub rr_delta: Option<i32>,
+    pub afk_penalty: i32,
+    pub last_active: Option<i64>,
+    /// Last competitive results, most recent first: 1 win, -1 loss, 0 draw/unknown.
+    pub recent: Vec<i8>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct PlayerData {
+    pub rank: RankInfo,
+    pub stats: MatchStats,
+}
+
+fn season_tier(mmr: &Value, season: Option<&str>) -> (u32, u32, u32) {
+    let Some(season) = season else { return (0, 0, 0) };
+    let info = &mmr["QueueSkills"]["competitive"]["SeasonalInfoBySeasonID"][season];
+    let tier = info["CompetitiveTier"].as_u64().unwrap_or(0) as u32;
+    if tier <= 2 {
+        return (0, 0, 0);
+    }
+    let rr = info["RankedRating"].as_u64().unwrap_or(0) as u32;
+    let lb = if tier >= 21 { info["LeaderboardRank"].as_u64().unwrap_or(0) as u32 } else { 0 };
+    (tier, rr, lb)
+}
+
+pub fn parse_rank(mmr: &Value, seasons: &Seasons) -> RankInfo {
+    let current = seasons.current.as_deref();
+    let (tier, rr, leaderboard) = season_tier(mmr, current);
+    let (prev_tier, _, _) = season_tier(mmr, seasons.previous.as_deref());
+
+    let mut peak = tier;
+    let mut peak_season = current.map(str::to_string);
+    if let Some(all) = mmr["QueueSkills"]["competitive"]["SeasonalInfoBySeasonID"].as_object() {
+        for (season, info) in all {
+            let shifted = BEFORE_ASCENDANT_SEASONS.contains(&season.to_lowercase().as_str());
+            for (t, _) in info["WinsByTier"].as_object().into_iter().flatten() {
+                let Ok(mut t) = t.parse::<u32>() else { continue };
+                if shifted && t > 20 {
+                    t += 3;
+                }
+                if t > peak {
+                    peak = t;
+                    peak_season = Some(season.to_lowercase());
+                }
+            }
+        }
+    }
+    let peak_label = peak_season
+        .and_then(|s| seasons.labels.get(&s).cloned())
+        .unwrap_or_default();
+
+    let info = current.map(|c| &mmr["QueueSkills"]["competitive"]["SeasonalInfoBySeasonID"][c]);
+    let (winrate, games) = match info {
+        Some(i) if i["NumberOfGames"].as_u64().unwrap_or(0) > 0 => {
+            let games = i["NumberOfGames"].as_u64().unwrap_or(0);
+            let wins = i["NumberOfWinsWithPlacements"].as_u64().unwrap_or(0);
+            (Some((wins * 100 / games) as u32), games as u32)
+        }
+        _ => (None, 0),
+    };
+
+    RankInfo { tier, rr, leaderboard, prev_tier, peak_tier: peak, peak_label, winrate, games }
+}
+
+pub async fn fetch_rank(client: &RiotClient, puuid: &str, seasons: &Seasons) -> RankInfo {
+    match client.pd(&format!("/mmr/v1/players/{puuid}")).await {
+        Ok((s, v)) if s.is_success() => parse_rank(&v, seasons),
+        Ok((s, _)) => {
+            log::warn!("mmr for {puuid}: {s}");
+            RankInfo::default()
+        }
+        Err(e) => {
+            log::warn!("mmr for {puuid}: {e:#}");
+            RankInfo::default()
+        }
+    }
+}
+
+/// Stats from the player's last competitive match.
+pub async fn fetch_match_stats(
+    client: &RiotClient,
+    puuid: &str,
+    match_cache: &tokio::sync::Mutex<HashMap<String, Value>>,
+    want_details: bool,
+) -> MatchStats {
+    let path = format!("/mmr/v1/players/{puuid}/competitiveupdates?startIndex=0&endIndex=5&queue=competitive");
+    let Ok((_, updates)) = client.pd(&path).await else { return MatchStats::default() };
+    let matches = updates["Matches"].as_array().cloned().unwrap_or_default();
+    let Some(summary) = matches.first().cloned() else {
+        return MatchStats::default();
+    };
+    // The update feed has no explicit result, so the sign of the RR change
+    // stands in for it (a draw can still move RR a little either way).
+    let recent = matches
+        .iter()
+        .map(|m| match m["RankedRatingEarned"].as_i64().unwrap_or(0) {
+            d if d > 0 => 1,
+            d if d < 0 => -1,
+            _ => 0,
+        })
+        .collect();
+    let mut out = MatchStats {
+        rr_delta: summary["RankedRatingEarned"].as_i64().map(|v| v as i32),
+        afk_penalty: summary["AFKPenalty"].as_i64().unwrap_or(0) as i32,
+        last_active: summary["MatchStartTime"].as_i64().map(|t| t / 1000),
+        recent,
+        ..Default::default()
+    };
+    if !want_details {
+        return out;
+    }
+    let Some(match_id) = summary["MatchID"].as_str() else { return out };
+
+    let cached = match_cache.lock().await.get(match_id).cloned();
+    let details = match cached {
+        Some(d) => d,
+        None => match client.pd(&format!("/match-details/v1/matches/{match_id}")).await {
+            Ok((s, d)) if s.is_success() => {
+                match_cache.lock().await.insert(match_id.to_string(), d.clone());
+                d
+            }
+            _ => return out,
+        },
+    };
+
+    let (mut hits, mut heads) = (0u64, 0u64);
+    for round in details["roundResults"].as_array().into_iter().flatten() {
+        for ps in round["playerStats"].as_array().into_iter().flatten() {
+            if ps["subject"] != puuid {
+                continue;
+            }
+            for d in ps["damage"].as_array().into_iter().flatten() {
+                let h = d["headshots"].as_u64().unwrap_or(0);
+                hits += h + d["bodyshots"].as_u64().unwrap_or(0) + d["legshots"].as_u64().unwrap_or(0);
+                heads += h;
+            }
+        }
+    }
+    if hits > 0 {
+        out.hs = Some(((heads as f64 / hits as f64) * 100.0).round() as u32);
+    }
+    if let Some(p) = details["players"].as_array().and_then(|a| a.iter().find(|p| p["subject"] == puuid)) {
+        let k = p["stats"]["kills"].as_f64().unwrap_or(0.0);
+        let d = p["stats"]["deaths"].as_f64().unwrap_or(0.0);
+        out.kd = Some(if d > 0.0 { (k / d) as f32 } else { k as f32 });
+    }
+    let start = summary["MatchStartTime"]
+        .as_i64()
+        .or_else(|| details["matchInfo"]["gameStartMillis"].as_i64());
+    let len = details["matchInfo"]["gameLengthMillis"].as_i64().unwrap_or(0);
+    out.last_active = start.map(|s| (s + len) / 1000);
+    out
+}

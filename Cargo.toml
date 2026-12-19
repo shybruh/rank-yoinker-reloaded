@@ -1,0 +1,21 @@
+[package]
+name = "rank-yoinker"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+anyhow = "1.0.105"
+base64 = "0.23.1"
+directories = "6.0.0"
+env_logger = "0.11.13"
+futures = "0.3.34"
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp"] }
+log = "0.4.35"
+reqwest = { version = "0.13.5", default-features = false, features = ["json", "native-tls", "gzip", "http2"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+slint = "1.19.1"
+tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "time", "sync"] }
+
+[build-dependencies]
+slint-build = "1.19.1"

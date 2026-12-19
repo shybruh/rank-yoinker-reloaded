@@ -1,0 +1,341 @@
+// shadcn/ui-flavoured primitives.
+import { Theme, Icons } from "theme.slint";
+
+export component Icon inherits Image {
+    in property <color> tint: Theme.foreground;
+    in property <length> size: 16px;
+    width: size;
+    height: size;
+    colorize: tint;
+    image-fit: contain;
+}
+
+export component Label inherits Text {
+    font-family: Theme.font;
+    font-size: 13px;
+    color: Theme.foreground;
+    vertical-alignment: center;
+    overflow: elide;
+}
+
+export component Muted inherits Text {
+    font-family: Theme.font;
+    font-size: 12px;
+    color: Theme.muted-foreground;
+    vertical-alignment: center;
+    overflow: elide;
+}
+
+export component Card inherits Rectangle {
+    background: Theme.card;
+    border-color: Theme.border;
+    border-width: 1px;
+    border-radius: Theme.radius-lg;
+}
+
+export component Separator inherits Rectangle {
+    height: 1px;
+    background: Theme.border;
+}
+
+// <Badge variant="outline" | "secondary">
+export component Badge inherits Rectangle {
+    in property <image> icon;
+    in property <bool> has-icon: false;
+    in property <string> text;
+    in property <bool> secondary: false;
+    in property <color> fg: Theme.foreground;
+    height: 22px;
+    border-radius: Theme.radius;
+    background: secondary ? Theme.muted : transparent;
+    border-width: secondary ? 0 : 1px;
+    border-color: Theme.border;
+    horizontal-stretch: 0;
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 5px;
+        if has-icon: VerticalLayout {
+            alignment: center;
+            Icon { source: icon; size: 12px; tint: fg; }
+        }
+        Text {
+            text: text;
+            font-family: Theme.font;
+            font-size: 12px;
+            font-weight: 500;
+            color: fg;
+            vertical-alignment: center;
+        }
+    }
+}
+
+// <Button variant="default" | "outline" | "ghost" size="sm">
+export component Button inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    in property <bool> has-icon: false;
+    // 0 default (primary), 1 outline, 2 ghost
+    in property <int> variant: 1;
+    callback clicked();
+    height: 32px;
+    horizontal-stretch: 0;
+    border-radius: Theme.radius;
+    background: variant == 0
+        ? (ta.has-hover ? Theme.primary-hover : Theme.primary)
+        : (ta.has-hover ? Theme.accent : (variant == 1 ? Theme.background : transparent));
+    border-width: variant == 1 ? 1px : 0;
+    border-color: Theme.input;
+    drop-shadow-blur: variant == 2 ? 0 : 2px;
+    drop-shadow-offset-y: 1px;
+    drop-shadow-color: #0000000d;
+    animate background { duration: 90ms; }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    HorizontalLayout {
+        padding-left: text == "" ? 8px : 12px;
+        padding-right: text == "" ? 8px : 12px;
+        spacing: 6px;
+        alignment: center;
+        if has-icon: VerticalLayout {
+            alignment: center;
+            Icon {
+                source: icon;
+                size: 14px;
+                tint: variant == 0 ? Theme.primary-foreground : Theme.foreground;
+            }
+        }
+        if text != "": Text {
+            text: text;
+            font-family: Theme.font;
+            font-size: 13px;
+            font-weight: 500;
+            color: variant == 0 ? Theme.primary-foreground : Theme.foreground;
+            vertical-alignment: center;
+        }
+    }
+}
+
+export component Switch inherits Rectangle {
+    in-out property <bool> checked;
+    callback toggled();
+    width: 32px;
+    height: 18px;
+    border-radius: 9px;
+    background: checked ? Theme.primary : Theme.input;
+    animate background { duration: 120ms; }
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.checked = !root.checked;
+            root.toggled();
+        }
+    }
+    Rectangle {
+        width: 14px;
+        height: 14px;
+        y: 2px;
+        x: root.checked ? root.width - self.width - 2px : 2px;
+        border-radius: 7px;
+        background: Theme.dark && !root.checked ? Theme.foreground : Theme.background;
+        drop-shadow-blur: 2px;
+        drop-shadow-color: #00000026;
+        animate x { duration: 120ms; easing: ease-out; }
+    }
+}
+
+// <ToggleGroup> with single selection.
+export component ToggleGroup inherits Rectangle {
+    in property <[string]> items;
+    in-out property <int> current;
+    callback selected(int);
+    height: 32px;
+    horizontal-stretch: 0;
+    border-radius: Theme.radius;
+    border-width: 1px;
+    border-color: Theme.input;
+    HorizontalLayout {
+        padding: 2px;
+        spacing: 2px;
+        for item[i] in items: Rectangle {
+            border-radius: 4px;
+            background: current == i ? Theme.muted : ita.has-hover ? Theme.hover : transparent;
+            ita := TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    root.current = i;
+                    root.selected(i);
+                }
+            }
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 10px;
+                Text {
+                    text: item;
+                    font-family: Theme.font;
+                    font-size: 13px;
+                    font-weight: 500;
+                    color: current == i ? Theme.foreground : Theme.muted-foreground;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+}
+
+// <Select> with a popover list.
+export component Select inherits Rectangle {
+    in property <[string]> model;
+    in-out property <string> value;
+    callback selected(string);
+    width: 160px;
+    height: 32px;
+    border-radius: Theme.radius;
+    border-width: 1px;
+    border-color: Theme.input;
+    background: ta.has-hover ? Theme.hover : Theme.background;
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { popup.show(); }
+    }
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 8px;
+        spacing: 8px;
+        Label { text: root.value; horizontal-stretch: 1; }
+        VerticalLayout {
+            alignment: center;
+            Icon { source: Icons.chevron-down; size: 14px; tint: Theme.muted-foreground; }
+        }
+    }
+    popup := PopupWindow {
+        x: 0;
+        y: root.height + 4px;
+        width: root.width;
+        height: min(root.model.length * 30px + 10px, 300px);
+        Rectangle {
+            background: Theme.background;
+            border-radius: Theme.radius;
+            border-width: 1px;
+            border-color: Theme.border;
+            drop-shadow-blur: 12px;
+            drop-shadow-offset-y: 4px;
+            drop-shadow-color: #0000001f;
+            clip: true;
+            Flickable {
+                content-height: root.model.length * 30px + 8px;
+                VerticalLayout {
+                    padding: 4px;
+                    alignment: start;
+                    for item in root.model: Rectangle {
+                        height: 30px;
+                        border-radius: 4px;
+                        background: ita.has-hover ? Theme.accent : transparent;
+                        ita := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                root.value = item;
+                                root.selected(item);
+                                popup.close();
+                            }
+                        }
+                        HorizontalLayout {
+                            padding-left: 8px;
+                            padding-right: 8px;
+                            Label { text: item; horizontal-stretch: 1; }
+                            if item == root.value: VerticalLayout {
+                                alignment: center;
+                                Icon { source: Icons.check; size: 14px; }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Sidebar menu button.
+export component NavItem inherits Rectangle {
+    in property <image> icon;
+    in property <string> text;
+    in property <bool> selected;
+    callback clicked();
+    height: 32px;
+    border-radius: Theme.radius;
+    background: selected ? Theme.accent : ta.has-hover ? Theme.hover : transparent;
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 8px;
+        VerticalLayout {
+            alignment: center;
+            Icon { source: icon; size: 16px; }
+        }
+        Label {
+            text: text;
+            font-weight: selected ? 500 : 400;
+        }
+    }
+}
+
+export component Skeleton inherits Rectangle {
+    border-radius: 4px;
+    background: Theme.muted;
+}
+
+export component Spinner inherits Rectangle {
+    in property <length> size: 16px;
+    width: size;
+    height: size;
+    Image {
+        source: Icons.loader;
+        width: root.size;
+        height: root.size;
+        colorize: Theme.muted-foreground;
+        transform-rotation: Math.mod(animation-tick() / 1ms, 900) / 900 * 360deg;
+    }
+}
+
+// <Tabs> list: a muted track with the active trigger raised.
+export component Tabs inherits Rectangle {
+    in property <[string]> items;
+    in-out property <int> current;
+    height: 30px;
+    horizontal-stretch: 0;
+    border-radius: Theme.radius;
+    background: Theme.muted;
+    HorizontalLayout {
+        padding: 3px;
+        spacing: 2px;
+        for item[i] in items: Rectangle {
+            border-radius: 4px;
+            background: current == i ? Theme.background : transparent;
+            drop-shadow-blur: current == i ? 2px : 0;
+            drop-shadow-offset-y: 1px;
+            drop-shadow-color: #0000001a;
+            ita := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.current = i; }
+            }
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 10px;
+                Text {
+                    text: item;
+                    font-family: Theme.font;
+                    font-size: 13px;
+                    font-weight: 500;
+                    color: current == i || ita.has-hover ? Theme.foreground : Theme.muted-foreground;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+}
