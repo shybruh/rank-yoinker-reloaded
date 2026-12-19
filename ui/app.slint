@@ -178,15 +178,17 @@ component Form inherits HorizontalLayout {
 
 component PlayerLine inherits Rectangle {
     in property <PlayerRow> p;
-    height: W.row;
+    in property <float> k: 1;
+    in property <length> row-h: W.row;
+    height: row-h;
     background: p.is-self ? Theme.accent : ta.has-hover ? Theme.hover : transparent;
     ta := TouchArea { }
 
     if p.has-party: Rectangle {
         x: 0;
-        y: 8px;
+        y: parent.height * 0.22;
         width: 2px;
-        height: parent.height - 16px;
+        height: parent.height * 0.56;
         border-radius: 1px;
         background: p.party-color;
     }
@@ -197,14 +199,14 @@ component PlayerLine inherits Rectangle {
         spacing: W.gap;
 
         HorizontalLayout {
-            min-width: W.player;
+            min-width: W.player * k;
             horizontal-stretch: 1;
             spacing: 8px;
             VerticalLayout {
                 alignment: center;
                 Rectangle {
-                    width: 22px;
-                    height: 22px;
+                    width: min(32px, row-h - 14px);
+                    height: self.width;
                     border-radius: 4px;
                     background: Theme.muted;
                     clip: true;
@@ -231,7 +233,7 @@ component PlayerLine inherits Rectangle {
         }
 
         if Cols.skin: HorizontalLayout {
-            width: W.skin;
+            width: W.skin * k;
             spacing: 6px;
             if p.has-skin-color: VerticalLayout {
                 alignment: center;
@@ -239,21 +241,21 @@ component PlayerLine inherits Rectangle {
             }
             Muted { text: p.skin == "" ? "Standard" : p.skin; font-size: 13px; }
         }
-        RankCell { width: W.rank; icon: p.rank-icon; name: p.rank-name; sub: Cols.rr ? p.rr : ""; loading: p.loading; }
-        if Cols.peak: RankCell { width: W.peak; icon: p.peak-icon; name: p.peak-name; sub: p.peak-act; loading: p.loading; icon-size: 16px; }
-        if Cols.previous: RankCell { width: W.prev; icon: p.prev-icon; name: p.prev-name; loading: p.loading; icon-size: 16px; }
-        if Cols.leaderboard: Stat { width: W.lb; value: p.leaderboard; loading: p.loading; }
-        if Cols.winrate: Stat { width: W.wr; value: p.wr; loading: p.loading; }
-        if Cols.recent: Form { width: W.recent; results: p.recent; loading: p.loading; }
-        if Cols.headshot: Stat { width: W.hs; value: p.hs; loading: p.loading; }
-        if Cols.kd: Stat { width: W.kd; value: p.kd; loading: p.loading; }
+        RankCell { width: W.rank * k; icon: p.rank-icon; name: p.rank-name; sub: Cols.rr ? p.rr : ""; loading: p.loading; icon-size: min(24px, row-h * 0.5); }
+        if Cols.peak: RankCell { width: W.peak * k; icon: p.peak-icon; name: p.peak-name; sub: p.peak-act; loading: p.loading; icon-size: min(22px, row-h * 0.45); }
+        if Cols.previous: RankCell { width: W.prev * k; icon: p.prev-icon; name: p.prev-name; loading: p.loading; icon-size: min(22px, row-h * 0.45); }
+        if Cols.leaderboard: Stat { width: W.lb * k; value: p.leaderboard; loading: p.loading; }
+        if Cols.winrate: Stat { width: W.wr * k; value: p.wr; loading: p.loading; }
+        if Cols.recent: Form { width: W.recent * k; results: p.recent; loading: p.loading; }
+        if Cols.headshot: Stat { width: W.hs * k; value: p.hs; loading: p.loading; }
+        if Cols.kd: Stat { width: W.kd * k; value: p.kd; loading: p.loading; }
         if Cols.earned-rr: Stat {
-            width: W.delta;
+            width: W.delta * k;
             value: p.delta-kind == 0 ? "—" : p.delta;
             loading: p.loading;
             fg: p.delta-kind > 0 ? Theme.positive : p.delta-kind < 0 ? Theme.negative : Theme.muted-foreground;
         }
-        if Cols.level: Stat { width: W.level; value: p.level; fg: p.level == "—" ? Theme.muted-foreground : Theme.foreground; }
+        if Cols.level: Stat { width: W.level * k; value: p.level; fg: p.level == "—" ? Theme.muted-foreground : Theme.foreground; }
     }
 }
 
@@ -261,6 +263,8 @@ component TeamTable inherits Card {
     in property <string> title;
     in property <[PlayerRow]> rows;
     in property <color> tint;
+    in property <length> row-h: W.row;
+    in property <float> k: 1;
     clip: true;
     VerticalLayout {
         Rectangle {
@@ -271,7 +275,7 @@ component TeamTable inherits Card {
                 padding-right: 12px;
                 spacing: W.gap;
                 HorizontalLayout {
-                    min-width: W.player;
+                    min-width: W.player * k;
                     horizontal-stretch: 1;
                     spacing: 8px;
                     VerticalLayout {
@@ -287,22 +291,22 @@ component TeamTable inherits Card {
                         vertical-alignment: center;
                     }
                 }
-                if Cols.skin: Head { width: W.skin; text: App.weapon; }
-                Head { width: W.rank; text: "Rank"; }
-                if Cols.peak: Head { width: W.peak; text: "Peak"; }
-                if Cols.previous: Head { width: W.prev; text: "Last act"; }
-                if Cols.leaderboard: Head { width: W.lb; text: "LB"; }
-                if Cols.winrate: Head { width: W.wr; text: "WR"; }
-                if Cols.recent: Head { width: W.recent; text: "Recent"; }
-                if Cols.headshot: Head { width: W.hs; text: "HS"; }
-                if Cols.kd: Head { width: W.kd; text: "K/D"; }
-                if Cols.earned-rr: Head { width: W.delta; text: "ΔRR"; }
-                if Cols.level: Head { width: W.level; text: "Lvl"; }
+                if Cols.skin: Head { width: W.skin * k; text: App.weapon; }
+                Head { width: W.rank * k; text: "Rank"; }
+                if Cols.peak: Head { width: W.peak * k; text: "Peak"; }
+                if Cols.previous: Head { width: W.prev * k; text: "Last act"; }
+                if Cols.leaderboard: Head { width: W.lb * k; text: "LB"; }
+                if Cols.winrate: Head { width: W.wr * k; text: "WR"; }
+                if Cols.recent: Head { width: W.recent * k; text: "Recent"; }
+                if Cols.headshot: Head { width: W.hs * k; text: "HS"; }
+                if Cols.kd: Head { width: W.kd * k; text: "K/D"; }
+                if Cols.earned-rr: Head { width: W.delta * k; text: "ΔRR"; }
+                if Cols.level: Head { width: W.level * k; text: "Lvl"; }
             }
         }
         for r in rows: VerticalLayout {
             Separator { }
-            PlayerLine { p: r; }
+            PlayerLine { p: r; k: root.k; row-h: root.row-h; }
         }
     }
 }
@@ -342,6 +346,21 @@ component WaitingView inherits VerticalLayout {
 }
 
 component MatchPage inherits Rectangle {
+    property <int> rows: App.ally.length + App.enemy.length;
+    property <int> tables: (App.ally.length > 0 ? 1 : 0) + (App.enemy.length > 0 ? 1 : 0);
+    // padding + table headers + card borders + gap + row separators
+    property <length> fixed: 24px + tables * 34px + max(0, tables - 1) * 10px + rows * 1px;
+    property <length> row-h: rows == 0 ? W.row : max(W.row, min(56px, (root.height - fixed) / rows));
+    // Sum of the visible columns' base widths; they all grow by `k` to fill the page
+    // (page padding, card border, row padding and scrollbar room subtracted).
+    property <length> base: W.player + (Cols.skin ? W.skin : 0px) + W.rank + (Cols.peak ? W.peak : 0px)
+        + (Cols.previous ? W.prev : 0px) + (Cols.leaderboard ? W.lb : 0px) + (Cols.winrate ? W.wr : 0px)
+        + (Cols.recent ? W.recent : 0px) + (Cols.headshot ? W.hs : 0px) + (Cols.kd ? W.kd : 0px)
+        + (Cols.earned-rr ? W.delta : 0px) + (Cols.level ? W.level : 0px);
+    property <int> count: 2 + (Cols.skin ? 1 : 0) + (Cols.peak ? 1 : 0) + (Cols.previous ? 1 : 0)
+        + (Cols.leaderboard ? 1 : 0) + (Cols.winrate ? 1 : 0) + (Cols.recent ? 1 : 0) + (Cols.headshot ? 1 : 0)
+        + (Cols.kd ? 1 : 0) + (Cols.earned-rr ? 1 : 0) + (Cols.level ? 1 : 0);
+    property <float> k: max(1, min(1.8, (root.width - 24px - 2px - 24px - 8px - (count - 1) * W.gap) / base));
     if App.phase <= 1: WaitingView { width: parent.width; height: parent.height; }
     if App.phase >= 2: ScrollView {
         width: parent.width;
@@ -350,8 +369,8 @@ component MatchPage inherits Rectangle {
             padding: 12px;
             spacing: 10px;
             alignment: start;
-            if App.ally.length > 0: TeamTable { title: App.ally-title; rows: App.ally; tint: Theme.ally; }
-            if App.enemy.length > 0: TeamTable { title: App.enemy-title; rows: App.enemy; tint: Theme.enemy; }
+            if App.ally.length > 0: TeamTable { title: App.ally-title; rows: App.ally; tint: Theme.ally; row-h: root.row-h; k: root.k; }
+            if App.enemy.length > 0: TeamTable { title: App.enemy-title; rows: App.enemy; tint: Theme.enemy; row-h: root.row-h; k: root.k; }
         }
     }
 }
@@ -465,14 +484,17 @@ component ColumnToggle inherits HorizontalLayout {
 }
 
 component SettingsPage inherits Rectangle {
-    ScrollView {
+    VerticalLayout {
+        padding: 12px;
+        spacing: 10px;
         HorizontalLayout {
-            padding: 12px;
+            spacing: 10px;
+            vertical-stretch: 1;
+            // Left: general + privacy
             VerticalLayout {
+                horizontal-stretch: 1;
                 spacing: 10px;
                 alignment: start;
-                max-width: 640px;
-                horizontal-stretch: 1;
                 Section {
                     title: "General";
                     Field {
@@ -497,6 +519,32 @@ component SettingsPage inherits Rectangle {
                     }
                 }
                 Section {
+                    title: "Privacy";
+                    Field {
+                        label: "Remember encounters";
+                        description: "Save who you've played with to this PC";
+                        Switch {
+                            checked <=> App.track-encounters;
+                            toggled => { App.track-toggled(self.checked); }
+                        }
+                    }
+                    Separator { }
+                    Field {
+                        label: "Data folder";
+                        Button {
+                            text: "Open";
+                            icon: Icons.folder;
+                            has-icon: true;
+                            clicked => { App.open-data-folder(); }
+                        }
+                    }
+                }
+            }
+            // Right: columns
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: start;
+                Section {
                     title: "Columns";
                     HorizontalLayout {
                         padding: 12px;
@@ -519,35 +567,15 @@ component SettingsPage inherits Rectangle {
                             ColumnToggle { text: "Headshot % (last game)"; checked <=> Cols.headshot; }
                             ColumnToggle { text: "K/D (last game)"; checked <=> Cols.kd; }
                             ColumnToggle { text: "RR change (last game)"; checked <=> Cols.earned-rr; }
+                            Rectangle { height: 30px; }
                         }
                     }
-                }
-                Section {
-                    title: "Privacy";
-                    Field {
-                        label: "Remember encounters";
-                        description: "Save who you've played with to this PC";
-                        Switch {
-                            checked <=> App.track-encounters;
-                            toggled => { App.track-toggled(self.checked); }
-                        }
-                    }
-                    Separator { }
-                    Field {
-                        label: "Data folder";
-                        Button {
-                            text: "Open";
-                            icon: Icons.folder;
-                            has-icon: true;
-                            clicked => { App.open-data-folder(); }
-                        }
-                    }
-                }
-                Muted {
-                    text: "v" + App.version + " · Not affiliated with Riot Games";
-                    horizontal-alignment: center;
                 }
             }
+        }
+        Muted {
+            text: "v" + App.version + " · Not affiliated with Riot Games";
+            horizontal-alignment: center;
         }
     }
 }
@@ -586,19 +614,9 @@ export component AppWindow inherits Window {
         Rectangle {
             height: 44px;
             HorizontalLayout {
-                padding-left: 12px;
+                padding-left: 8px;
                 padding-right: 8px;
                 spacing: 10px;
-                VerticalLayout {
-                    alignment: center;
-                    Rectangle {
-                        width: 22px;
-                        height: 22px;
-                        border-radius: Theme.radius;
-                        background: Theme.primary;
-                        Icon { source: Icons.crosshair; size: 13px; tint: Theme.primary-foreground; }
-                    }
-                }
                 VerticalLayout {
                     alignment: center;
                     Tabs {
