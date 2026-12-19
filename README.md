@@ -1,7 +1,5 @@
 # Rank Yoinker Reloaded
 
-A Rust rewrite of [VALORANT rank yoinker](https://github.com/mdevio/VALORANT-rank-yoinker) with a compact shadcn/ui-style desktop UI built on [Slint](https://slint.dev), using [Lucide](https://lucide.dev) icons and the [Geist](https://vercel.com/font) font.
-
 For every player in your match it shows the agent, current rank and RR, peak rank (with episode/act), win rate, recent form (W/L for their last five competitive games), account level, and the skin on a weapon you choose. You can also turn on last act's rank, leaderboard position, and headshot %, K/D and RR change from their last game. It detects parties on both teams and remembers people you've played with before.
 
 ## Run
