@@ -69,6 +69,10 @@ Pushing a `v*` tag builds the exe on GitHub Actions and attaches it to a release
 | `ui/*.slint` | The UI, built with [Slint](https://slint.dev). `theme.slint` holds the design tokens, `controls.slint` the components |
 | `ui/icons`, `ui/fonts` | [Lucide](https://lucide.dev) icons (ISC) and [Geist](https://vercel.com/font) (OFL), built into the exe |
 
+## License
+
+[ISC](LICENSE). Mabat is a port of [VALORANT rank yoinker](https://github.com/mdevio/VALORANT-rank-yoinker) (ISC, © Zay Kenyon and contributors). Lucide icons are ISC and the Geist font is OFL; their licenses are in `ui/icons` and `ui/fonts`.
+
 ## Disclaimer
 
 Mabat isn't endorsed by Riot Games and doesn't reflect the views or opinions of Riot Games or anyone officially involved in producing or managing Riot Games properties. Riot Games and all associated properties are trademarks or registered trademarks of Riot Games, Inc.

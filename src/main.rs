@@ -80,12 +80,6 @@ fn main() -> anyhow::Result<()> {
     }
     {
         let tx = tx.clone();
-        app.on_toggle_demo(move || {
-            let _ = tx.send(Command::ToggleDemo);
-        });
-    }
-    {
-        let tx = tx.clone();
         let config = config.clone();
         app.on_weapon_selected(move |w| {
             let mut c = config.write().unwrap();

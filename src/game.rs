@@ -24,7 +24,6 @@ pub enum Command {
     Refresh,
     /// Weapon changed: refetch loadouts.
     Reload,
-    ToggleDemo,
 }
 
 pub type Emit = Arc<dyn Fn(Snapshot) + Send + Sync>;
@@ -156,11 +155,6 @@ impl Worker {
                 self.last_key.clear();
             }
             Command::Reload => self.last_key.clear(),
-            Command::ToggleDemo => {
-                self.demo = !self.demo;
-                self.last_key.clear();
-                self.client = None;
-            }
         }
     }
 
@@ -192,9 +186,9 @@ impl Worker {
                     Err(e) => {
                         log::debug!("connect: {e:#}");
                         let detail = if crate::riot::read_lockfile().is_some() {
-                            "Riot Client found. Sign in and launch VALORANT — this window updates by itself."
+                            "Riot Client is open. Launch VALORANT and Mabat will pick it up."
                         } else {
-                            "Launch VALORANT and this window will fill in automatically."
+                            "Open VALORANT and Mabat will pick it up."
                         };
                         self.status(Phase::Waiting, "Waiting for VALORANT", detail);
                         pending = self.wait(&mut rx, Duration::from_secs(3)).await;
@@ -221,7 +215,7 @@ impl Worker {
         let mine = presences.iter().find(|p| p.puuid == c.puuid && p.is_valorant).cloned();
         let Some(mine) = mine else {
             if self.last.phase != Phase::Waiting {
-                self.status(Phase::Waiting, "Starting VALORANT", "Signed in — waiting for the game to finish loading.");
+                self.status(Phase::Waiting, "Starting VALORANT", "Signed in. Waiting for the game to finish loading.");
             }
             return Ok(());
         };

@@ -89,7 +89,6 @@ export global App {
     in-out property <int> page: 0;
 
     callback refresh();
-    callback toggle-demo();
     callback weapon-selected(string);
     callback theme-selected(int);
     callback track-toggled(bool);
@@ -313,34 +312,80 @@ component TeamTable inherits Card {
 
 // ------------------------------------------------------------------ pages
 
+// A little eye that looks around and blinks while we wait for the game.
+component BlinkingEye inherits Rectangle {
+    width: 72px;
+    height: 44px;
+    // Blink every 3.2s: lids close toward the middle and open again.
+    property <float> bt: mod(animation-tick() / 1ms, 3200) / 3200;
+    property <float> shut: max(0, 1 - abs(bt - 0.48) / 0.04);
+    property <float> open: 1 - shut * 0.94;
+    // Look left, then right, then back to centre every 6.4s.
+    property <float> lt: mod(animation-tick() / 1ms, 6400) / 6400;
+    property <float> look:
+        lt < 0.2 ? 0 :
+        lt < 0.3 ? -(lt - 0.2) / 0.1 :
+        lt < 0.45 ? -1 :
+        lt < 0.55 ? -1 + 2 * (lt - 0.45) / 0.1 :
+        lt < 0.7 ? 1 :
+        lt < 0.8 ? 1 - (lt - 0.7) / 0.1 : 0;
+    lids := Rectangle {
+        x: 0;
+        width: parent.width;
+        height: parent.height * open;
+        y: (parent.height - self.height) / 2;
+        clip: true;
+        Path {
+            x: 0;
+            y: -lids.y;
+            width: 72px;
+            height: 44px;
+            viewbox-width: 72;
+            viewbox-height: 44;
+            commands: "M 2 22 Q 36 -6 70 22 Q 36 50 2 22 Z";
+            fill: Theme.foreground;
+            stroke-width: 0;
+        }
+        Rectangle {
+            x: 26px + look * 7px;
+            y: 12px - lids.y;
+            width: 20px;
+            height: 20px;
+            border-radius: 10px;
+            background: Theme.background;
+            Rectangle {
+                x: 11px;
+                y: 3px;
+                width: 6px;
+                height: 6px;
+                border-radius: 3px;
+                background: Theme.foreground;
+            }
+        }
+    }
+}
+
 component WaitingView inherits VerticalLayout {
     alignment: center;
+    spacing: 14px;
     HorizontalLayout {
         alignment: center;
-        VerticalLayout {
-            width: 340px;
-            spacing: 10px;
-            HorizontalLayout {
-                spacing: 8px;
-                VerticalLayout { alignment: center; Spinner { size: 14px; } }
-                Label { text: App.title; font-size: 15px; font-weight: 600; }
-            }
-            Muted {
-                text: App.detail;
-                font-size: 13px;
-                wrap: word-wrap;
-                overflow: clip;
-            }
-            HorizontalLayout {
-                padding-top: 4px;
-                alignment: start;
-                Button {
-                    text: "Preview demo";
-                    icon: Icons.play;
-                    has-icon: true;
-                    clicked => { App.toggle-demo(); }
-                }
-            }
+        BlinkingEye { }
+    }
+    Label {
+        text: App.title;
+        font-size: 15px;
+        font-weight: 600;
+        horizontal-alignment: center;
+    }
+    HorizontalLayout {
+        alignment: center;
+        Muted {
+            text: App.detail;
+            font-size: 13px;
+            max-width: 440px;
+            wrap: word-wrap;
+            horizontal-alignment: center;
         }
     }
 }
@@ -649,10 +694,6 @@ export component AppWindow inherits Window {
                             + App.mode + (App.server != "" ? " · " + App.server : "");
                         font-size: 13px;
                     }
-                    if App.demo: VerticalLayout {
-                        alignment: center;
-                        Badge { text: "Demo"; secondary: true; }
-                    }
                 }
                 VerticalLayout {
                     alignment: center;
@@ -661,15 +702,6 @@ export component AppWindow inherits Window {
                         icon: Icons.refresh;
                         has-icon: true;
                         clicked => { App.refresh(); }
-                    }
-                }
-                if App.demo: VerticalLayout {
-                    alignment: center;
-                    Button {
-                        variant: 2;
-                        icon: Icons.x;
-                        has-icon: true;
-                        clicked => { App.toggle-demo(); }
                     }
                 }
             }
