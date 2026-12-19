@@ -22,7 +22,7 @@ use crate::game::{Command, Worker};
 slint::include_modules!();
 
 fn main() -> anyhow::Result<()> {
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("rank_yoinker=info")).init();
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("mabat=info")).init();
     let demo = std::env::args().any(|a| a == "--demo");
 
     let rt = tokio::runtime::Builder::new_multi_thread().enable_all().worker_threads(4).build()?;

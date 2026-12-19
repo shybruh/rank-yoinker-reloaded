@@ -1,5 +1,5 @@
 [package]
-name = "rank-yoinker"
+name = "mabat"
 version = "0.1.0"
 edition = "2024"
 
@@ -19,6 +19,7 @@ tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "time", "
 
 [build-dependencies]
 slint-build = "1.19.1"
+winresource = "0.1"
 
 [profile.release]
 lto = "thin"

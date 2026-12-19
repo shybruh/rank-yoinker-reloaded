@@ -1,4 +1,4 @@
-//! User settings, persisted as JSON in %APPDATA%\rank-yoinker-reloaded.
+//! User settings, persisted as JSON in %APPDATA%\Mabat.
 
 use std::path::PathBuf;
 
@@ -67,9 +67,27 @@ impl Default for Config {
 }
 
 pub fn data_dir() -> PathBuf {
-    let dir = directories::ProjectDirs::from("", "", "rank-yoinker-reloaded")
-        .map(|d| d.config_dir().to_path_buf())
-        .unwrap_or_else(|| PathBuf::from("."));
+    let Some(dirs) = directories::ProjectDirs::from("", "", "Mabat") else {
+        return PathBuf::from(".");
+    };
+    let dir = dirs.config_dir().to_path_buf();
+    // Carry settings and encounters over from the app's old name.
+    if !dir.exists() {
+        if let Some(old) = directories::ProjectDirs::from("", "", "rank-yoinker-reloaded") {
+            let old = old.config_dir();
+            if old.exists() {
+                if let Some(parent) = dir.parent() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                if std::fs::rename(old, &dir).is_ok() {
+                    // Drop the old folder too if nothing else is left in it.
+                    if let Some(root) = old.parent() {
+                        let _ = std::fs::remove_dir(root);
+                    }
+                }
+            }
+        }
+    }
     let _ = std::fs::create_dir_all(&dir);
     dir
 }
@@ -82,7 +100,7 @@ impl Config {
     pub fn load() -> Self {
         std::fs::read_to_string(Self::path())
             .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
+            .and_then(|s| serde_json::from_str(s.trim_start_matches('\u{feff}')).ok())
             .unwrap_or_default()
     }
 

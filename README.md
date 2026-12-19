@@ -1,34 +1,77 @@
-# Rank Yoinker Reloaded
+<p align="center">
+  <img src="ui/icon.png" width="72" alt="">
+</p>
 
-For every player in your match it shows the agent, current rank and RR, peak rank (with episode/act), win rate, recent form (W/L for their last five competitive games), account level, and the skin on a weapon you choose. You can also turn on last act's rank, leaderboard position, and headshot %, K/D and RR change from their last game. It detects parties on both teams and remembers people you've played with before.
+<h1 align="center">Mabat</h1>
 
-## Run
+<p align="center">
+  See who you're playing with in VALORANT: ranks, peaks, recent form and parties, for both teams.<br>
+  A Rust rewrite of <a href="https://github.com/mdevio/VALORANT-rank-yoinker">VALORANT rank yoinker</a> with a native UI.
+</p>
+
+<p align="center">
+  <a href="../../releases/latest"><b>Download for Windows</b></a>
+</p>
+
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/match-light.png">
+  <img src="docs/match-dark.png" alt="Mabat showing both teams of a match with ranks, peak ranks, win rates and recent results">
+</picture>
+
+## Features
+
+- **Live match view.** Updates by itself as you move from the menus to agent select to the match. Just leave it open.
+- **Per-player stats.** Shows each player's agent, rank and RR, peak rank with the act, win rate, account level and the skin on a weapon you pick.
+- **Recent form.** Shows each player's last five competitive games as `W L W W L`, newest first.
+- **Parties.** A coloured bar marks players who queued together, on both teams.
+- **Encounters.** A badge marks people you've played with before, and the Encounters tab lists them all.
+- **Optional columns.** You can turn on last act's rank, leaderboard position, and HS%, K/D and RR change from each player's last game in Settings.
+- **Streamer mode respected.** Hidden names show as their agent, and hidden levels stay hidden.
+- **Small and fast.** A single ~20 MB exe with no installer and no runtime to install. It has light and dark themes.
+
+<img src="docs/settings.png" alt="Settings page with theme, weapon and column options">
+
+## How it works
+
+Mabat only talks to the same APIs the Riot Client itself uses:
+
+- The **local Riot Client API** on your PC, via its lockfile, for your session token and who's in your party or match.
+- Riot's **player and match services** (`pd`/`glz`), with your own token, for ranks, match history and loadouts.
+- [valorant-api.com](https://valorant-api.com) for agent, map, rank and skin names and icons.
+
+It never reads or writes game memory, injects into VALORANT, or touches game files. It doesn't draw over the game, and it sends nothing anywhere else.
+
+## Usage
+
+Download `mabat-windows-x64.zip` from the [latest release](../../releases/latest), unzip it, and run `mabat.exe`. You can start it before or after the game.
+
+- `--demo` opens a made-up match, so you can look around without VALORANT running.
+- `--page encounters|settings` opens on that page.
+
+Settings and encounter history live in `%APPDATA%\Mabat\config`. Use the **Open** button in Settings to get there.
+
+## Building
+
+Needs [Rust](https://rustup.rs) 1.85 or newer, on Windows.
 
 ```powershell
 cargo run --release
 ```
 
-Start it whenever you like. It waits for the Riot Client and VALORANT and updates by itself as you move between menus, agent select and the match.
-
-- `--demo` opens with a made-up match, so you can try the UI without the game running.
-- `--page encounters|settings` opens on that page.
-
-Settings and encounter history are stored in `%APPDATA%\rank-yoinker-reloaded\config`.
-
-## Layout
+Pushing a `v*` tag builds the exe on GitHub Actions and attaches it to a release.
 
 | Path | What it does |
 |---|---|
-| `src/riot.rs` | Reads the lockfile, gets tokens from the local client, sends requests to `pd`/`glz`/`shared` (with rate limiting, 429 back-off and token refresh), and decodes presences |
-| `src/assets.rs` | Loads agents, maps, weapons/skins and rank icons from valorant-api.com, and act/episode labels from the content service |
-| `src/stats.rs` | Rank, peak and win rate from MMR, plus last-match HS%, K/D and RR change |
-| `src/game.rs` | Background worker: tracks the menus, pregame and in-game states, builds snapshots and loads players in stages |
+| `src/riot.rs` | Lockfile, tokens, requests to `pd`/`glz`/`shared` with rate limiting, back-off and token refresh, and presence decoding |
+| `src/assets.rs` | Agents, maps, skins and rank icons from valorant-api.com; act labels from the content service |
+| `src/stats.rs` | Rank, peak, win rate and recent form from MMR history; optional last-match HS%, K/D and RR change |
+| `src/game.rs` | Background worker that follows menus, agent select and in-game, and loads players in stages |
 | `src/view.rs` | Turns snapshots into Slint models and loads images lazily |
-| `ui/*.slint` | UI: sidebar, match tables, encounters, settings. `theme.slint` holds the design tokens; `controls.slint` holds Button, Badge, Switch, Select and the other primitives |
-| `ui/icons`, `ui/fonts` | Lucide SVGs (ISC) and Geist (OFL), compiled into the binary |
+| `ui/*.slint` | The UI, built with [Slint](https://slint.dev). `theme.slint` holds the design tokens, `controls.slint` the components |
+| `ui/icons`, `ui/fonts` | [Lucide](https://lucide.dev) icons (ISC) and [Geist](https://vercel.com/font) (OFL), built into the exe |
 
-## Privacy
+## Disclaimer
 
-Players in streamer mode are shown by their agent name, and hidden account levels stay hidden (unless they're you or in your party), just like the original's defaults.
+Mabat isn't endorsed by Riot Games and doesn't reflect the views or opinions of Riot Games or anyone officially involved in producing or managing Riot Games properties. Riot Games and all associated properties are trademarks or registered trademarks of Riot Games, Inc.
 
-Not affiliated with or endorsed by Riot Games. Use at your own risk.
+Riot's local and player APIs are not officially documented or supported for third-party apps. Use at your own risk.

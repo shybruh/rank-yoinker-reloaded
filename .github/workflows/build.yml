@@ -27,20 +27,20 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory dist | Out-Null
-          Copy-Item target/release/rank-yoinker.exe dist/
+          Copy-Item target/release/mabat.exe dist/
           Copy-Item README.md dist/
-          Compress-Archive -Path dist/* -DestinationPath rank-yoinker-windows-x64.zip
+          Compress-Archive -Path dist/* -DestinationPath mabat-windows-x64.zip
 
       - uses: actions/upload-artifact@v4
         with:
-          name: rank-yoinker-windows-x64
+          name: mabat-windows-x64
           path: dist/
 
       - uses: actions/upload-artifact@v4
         if: startsWith(github.ref, 'refs/tags/v')
         with:
           name: release-zip
-          path: rank-yoinker-windows-x64.zip
+          path: mabat-windows-x64.zip
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
@@ -55,5 +55,5 @@ jobs:
 
       - uses: softprops/action-gh-release@v2
         with:
-          files: rank-yoinker-windows-x64.zip
+          files: mabat-windows-x64.zip
           generate_release_notes: true
