@@ -13,6 +13,7 @@ use crate::assets::{Catalog, Seasons, queue_name};
 use crate::config::Config;
 use crate::history::{self, Encounter, History};
 use crate::model::{HistoryEntry, Phase, PlayerView, Snapshot};
+use crate::mystats::{self, Report};
 use crate::riot::{Presence, RiotClient};
 use crate::stats::{self, PlayerData};
 
@@ -29,9 +30,12 @@ pub enum Command {
     Refresh,
     /// Weapon changed: refetch loadouts.
     Reload,
+    /// Load "My stats" for a queue (index into `mystats::QUEUES`).
+    MyStats(usize),
 }
 
 pub type Emit = Arc<dyn Fn(Snapshot) + Send + Sync>;
+pub type StatsEmit = Arc<dyn Fn(Report) + Send + Sync>;
 
 #[derive(Debug, Clone)]
 struct RawPlayer {
@@ -65,6 +69,11 @@ impl RawPlayer {
 
 pub struct Worker {
     emit: Emit,
+    stats_emit: StatsEmit,
+    /// Bumped per stats request, so a slower older load can't overwrite a newer one.
+    stats_gen: Arc<std::sync::atomic::AtomicU64>,
+    /// Queue of the last stats request, retried once the game connects.
+    stats_want: Option<usize>,
     catalog: Arc<Catalog>,
     config: Arc<RwLock<Config>>,
     history: History,
@@ -94,9 +103,12 @@ fn pretty_server(pod: &str) -> String {
 }
 
 impl Worker {
-    pub fn new(emit: Emit, catalog: Arc<Catalog>, config: Arc<RwLock<Config>>, demo: bool) -> Self {
+    pub fn new(emit: Emit, stats_emit: StatsEmit, catalog: Arc<Catalog>, config: Arc<RwLock<Config>>, demo: bool) -> Self {
         Self {
             emit,
+            stats_emit,
+            stats_gen: Arc::default(),
+            stats_want: None,
             catalog,
             config,
             history: History::load(),
@@ -127,7 +139,7 @@ impl Worker {
 
     fn history_entries(&self) -> Vec<HistoryEntry> {
         self.history
-            .recent(50)
+            .recent(400)
             .into_iter()
             .map(|(_, k, t)| {
                 let last = k.encounters.iter().max_by_key(|e| e.time);
@@ -146,6 +158,7 @@ impl Worker {
                     when: history::ago(t),
                     count: k.encounters.len(),
                     ally,
+                    time: t,
                 }
             })
             .collect()
@@ -166,7 +179,68 @@ impl Worker {
                 self.last_key.clear();
             }
             Command::Reload => self.last_key.clear(),
+            Command::MyStats(q) => self.my_stats(q),
         }
+    }
+
+    /// Looks up names that couldn't be fetched when we met those players.
+    async fn backfill_names(&mut self, c: &RiotClient) {
+        let ids = self.history.unnamed();
+        if ids.is_empty() {
+            return;
+        }
+        let mut found = 0;
+        for chunk in ids.chunks(100) {
+            for (id, n, t) in c.names(chunk).await.unwrap_or_default() {
+                if !n.is_empty() {
+                    self.history.set_name(&id, format!("{n}#{t}"));
+                    found += 1;
+                }
+            }
+        }
+        log::info!("named {found} of {} unnamed encounters", ids.len());
+        if found > 0 {
+            self.history.save();
+        }
+    }
+
+    /// Loads the signed-in player's recent matches in the background.
+    fn my_stats(&mut self, queue: usize) {
+        use std::sync::atomic::Ordering;
+        self.stats_want = Some(queue);
+        let generation = self.stats_gen.fetch_add(1, Ordering::SeqCst) + 1;
+        let emit = self.stats_emit.clone();
+        let catalog = self.catalog.clone();
+        if self.demo {
+            emit(mystats::report(&mystats::demo(&catalog), &catalog));
+            return;
+        }
+        let Some(client) = self.client.clone() else {
+            emit(Report { state: 3, message: "Open VALORANT to load your stats.".into(), ..Default::default() });
+            return;
+        };
+        let gen_now = self.stats_gen.clone();
+        let queue = mystats::QUEUES.get(queue).copied().unwrap_or(mystats::QUEUES[0]);
+        tokio::spawn(async move {
+            let current = || gen_now.load(Ordering::SeqCst) == generation;
+            emit(Report { state: 1, progress: "Loading matches…".into(), ..Default::default() });
+            let res = mystats::fetch(&client, &client.puuid, queue, |done, total| {
+                if current() && done < total {
+                    emit(Report { state: 1, progress: format!("Loading matches {done}/{total}"), ..Default::default() });
+                }
+            })
+            .await;
+            if !current() {
+                return;
+            }
+            emit(match res {
+                Ok(m) => mystats::report(&m, &catalog),
+                Err(e) => {
+                    log::warn!("my stats: {e:#}");
+                    Report { state: 3, message: "Couldn't load your matches. Try again in a minute.".into(), ..Default::default() }
+                }
+            });
+        });
     }
 
     pub async fn run(mut self, mut rx: mpsc::UnboundedReceiver<Command>) {
@@ -193,6 +267,10 @@ impl Worker {
                         self.seasons = c.content().await.map(|v| Seasons::from_content(&v)).unwrap_or_default();
                         self.client = Some(c.clone());
                         self.last_key.clear();
+                        if let Some(q) = self.stats_want {
+                            self.my_stats(q);
+                        }
+                        self.backfill_names(&c).await;
                     }
                     Err(e) => {
                         log::debug!("connect: {e:#}");
@@ -445,7 +523,9 @@ impl Worker {
             .collect();
         if !missing.is_empty() {
             for (id, n, t) in c.names(&missing).await.unwrap_or_default() {
-                self.names.insert(id, (n, t));
+                if !n.is_empty() {
+                    self.names.insert(id, (n, t));
+                }
             }
         }
 
@@ -595,6 +675,7 @@ impl Worker {
                     if v.is_self || my_party.contains(&p.puuid) {
                         continue;
                     }
+                    // Empty when the lookup failed; `record` then keeps any name we already had.
                     let name = self.names.get(&p.puuid).map(|(n, t)| format!("{n}#{t}")).unwrap_or_default();
                     self.history.record(
                         &p.puuid,

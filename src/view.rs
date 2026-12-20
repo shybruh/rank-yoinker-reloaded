@@ -10,7 +10,8 @@ use slint::{ComponentHandle, Color, Image, ModelRc, Rgba8Pixel, SharedPixelBuffe
 use crate::assets::{rank_color, rank_name};
 use crate::model::{Phase, PlayerView, Snapshot};
 use crate::history::ago;
-use crate::{ActCell, App, AppWindow, GearCell, HistoryRow, MatchCell, PlayerRow};
+use crate::mystats::Report;
+use crate::{ActCell, AgentStat, App, AppWindow, GameRow, GearCell, HistoryRow, MapStat, MatchCell, PlayerRow, StatTile, TrendPoint, TrendSeries, WeaponStat};
 
 const PARTY_COLORS: [(u8, u8, u8); 7] = [
     (227, 67, 67),
@@ -29,6 +30,7 @@ struct Inner {
     rt: tokio::runtime::Handle,
     http: reqwest::Client,
     latest: Mutex<Option<Snapshot>>,
+    stats: Mutex<Option<Report>>,
     pixels: Mutex<HashMap<String, Pixels>>,
     pending: Mutex<HashSet<String>>,
 }
@@ -51,6 +53,7 @@ impl Bridge {
             rt,
             http: reqwest::Client::new(),
             latest: Mutex::new(None),
+            stats: Mutex::new(None),
             pixels: Mutex::new(HashMap::new()),
             pending: Mutex::new(HashSet::new()),
         }))
@@ -60,6 +63,113 @@ impl Bridge {
     pub fn push(&self, s: Snapshot) {
         *self.0.latest.lock().unwrap() = Some(s);
         self.schedule_render();
+    }
+
+    /// Called from the worker with a new "My stats" report.
+    pub fn push_stats(&self, r: Report) {
+        {
+            let mut cur = self.0.stats.lock().unwrap();
+            // Keep showing the last results while a reload is in progress.
+            match (cur.as_mut(), r.state) {
+                (Some(old), 1) if old.state == 2 || old.state == 1 && !old.tiles.is_empty() => {
+                    old.state = 1;
+                    old.progress = r.progress;
+                }
+                _ => *cur = Some(r),
+            }
+        }
+        self.schedule_render();
+    }
+
+    fn render_stats(&self, ui: &AppWindow) {
+        let Some(r) = self.0.stats.lock().unwrap().clone() else { return };
+        let app = ui.global::<App>();
+        app.set_stats_state(r.state);
+        app.set_stats_message(r.message.into());
+        app.set_stats_progress(r.progress.into());
+        app.set_stats_summary(r.summary.into());
+        let tiles: Vec<StatTile> = r
+            .tiles
+            .iter()
+            .map(|t| StatTile { label: t.label.clone().into(), value: t.value.clone().into(), sub: t.sub.clone().into() })
+            .collect();
+        app.set_stat_tiles(ModelRc::new(VecModel::from(tiles)));
+        let agents: Vec<AgentStat> = r
+            .agents
+            .iter()
+            .map(|a| AgentStat {
+                name: a.name.clone().into(),
+                icon: self.image(&a.icon),
+                games: a.games as i32,
+                pick: a.pick,
+                pick_text: format!("{}%", (a.pick * 100.0).round()).into(),
+                wr: a.winrate.clone().into(),
+                kd: a.kd.clone().into(),
+                hs: a.hs.clone().into(),
+                acs: a.acs.clone().into(),
+            })
+            .collect();
+        app.set_stat_agents(ModelRc::new(VecModel::from(agents)));
+        let maps: Vec<MapStat> = r
+            .maps
+            .iter()
+            .map(|m| MapStat {
+                name: m.name.clone().into(),
+                games: m.games as i32,
+                record: m.record.clone().into(),
+                wr: m.winrate,
+                wr_text: format!("{}%", (m.winrate * 100.0).round()).into(),
+            })
+            .collect();
+        app.set_stat_maps(ModelRc::new(VecModel::from(maps)));
+        let games: Vec<GameRow> = r
+            .games
+            .iter()
+            .map(|g| GameRow {
+                result: g.result as i32,
+                map: g.map.clone().into(),
+                agent_icon: self.image(&g.agent_icon),
+                score: g.score.clone().into(),
+                kda: g.kda.clone().into(),
+                acs: g.acs.clone().into(),
+                hs: g.hs.clone().into(),
+                when: if g.start > 0 { ago(g.start).into() } else { "".into() },
+            })
+            .collect();
+        app.set_stat_games(ModelRc::new(VecModel::from(games)));
+        let weapons: Vec<WeaponStat> = r
+            .weapons
+            .iter()
+            .map(|w| WeaponStat {
+                name: w.name.clone().into(),
+                icon: self.image(&w.icon),
+                kills: w.kills as i32,
+                share: w.share,
+                share_text: format!("{}%", (w.share * 100.0).round()).into(),
+                rounds: w.rounds as i32,
+                hs: w.hs.clone().into(),
+            })
+            .collect();
+        app.set_stat_weapons(ModelRc::new(VecModel::from(weapons)));
+        let trends: Vec<TrendSeries> = r
+            .trends
+            .iter()
+            .map(|t| TrendSeries {
+                name: t.name.clone().into(),
+                line: t.line.clone().into(),
+                points: ModelRc::new(VecModel::from(
+                    t.points
+                        .iter()
+                        .map(|p| TrendPoint { x: p.x, y: p.y, result: p.result as i32, label: p.label.clone().into() })
+                        .collect::<Vec<_>>(),
+                )),
+                avg_y: t.avg_y,
+                avg: t.avg.clone().into(),
+                hi: t.hi.clone().into(),
+                lo: t.lo.clone().into(),
+            })
+            .collect();
+        app.set_stat_trends(ModelRc::new(VecModel::from(trends)));
     }
 
     fn schedule_render(&self) {
@@ -217,8 +327,14 @@ impl Bridge {
         row
     }
 
+    /// Redraws from the last snapshot (after a view-only setting changed).
+    pub fn rerender(&self) {
+        self.schedule_render();
+    }
+
     fn render(&self) {
         let Some(ui) = self.0.ui.upgrade() else { return };
+        self.render_stats(&ui);
         let Some(s) = self.0.latest.lock().unwrap().clone() else { return };
         let app = ui.global::<App>();
         app.set_phase(match s.phase {
@@ -249,17 +365,52 @@ impl Bridge {
         let enemy: Vec<PlayerRow> = s.enemy.iter().map(|p| self.row(&s, p)).collect();
         app.set_ally(ModelRc::new(VecModel::from(ally)));
         app.set_enemy(ModelRc::new(VecModel::from(enemy)));
+        // Encounters: filtered, grouped by how long ago.
+        let filter = app.get_history_filter();
+        let now = crate::history::now();
+        let group = |t: i64| match now - t {
+            d if d < 86400 => "Last 24 hours",
+            d if d < 7 * 86400 => "This week",
+            d if d < 30 * 86400 => "This month",
+            _ => "Earlier",
+        };
+        let mut last_group = "";
         let hist: Vec<HistoryRow> = s
             .history
             .iter()
-            .map(|h| HistoryRow {
-                name: h.name.clone().into(),
-                detail: h.detail.clone().into(),
-                when: h.when.clone().into(),
-                count: h.count as i32,
-                ally: h.ally,
+            .filter(|h| match filter {
+                1 => h.count >= 2,
+                2 => h.ally,
+                3 => !h.ally,
+                _ => true,
+            })
+            .map(|h| {
+                let g = group(h.time);
+                let header = if g != last_group { g } else { "" };
+                last_group = g;
+                HistoryRow {
+                    name: h.name.clone().into(),
+                    detail: h.detail.clone().into(),
+                    when: h.when.clone().into(),
+                    count: h.count as i32,
+                    ally: h.ally,
+                    header: header.into(),
+                }
             })
             .collect();
+        let again = s.history.iter().filter(|h| h.count >= 2).count();
+        app.set_history_summary(
+            if s.history.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    "{} players · {again} met more than once · last {} days",
+                    s.history.len(),
+                    crate::history::KEEP_DAYS
+                )
+            }
+            .into(),
+        );
         app.set_history(ModelRc::new(VecModel::from(hist)));
     }
 }

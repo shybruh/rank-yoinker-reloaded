@@ -77,6 +77,79 @@ export struct HistoryRow {
     when: string,
     count: int,
     ally: bool,
+    // set on the first row of each "how long ago" group
+    header: string,
+}
+
+export struct StatTile {
+    label: string,
+    value: string,
+    sub: string,
+}
+
+export struct AgentStat {
+    name: string,
+    icon: image,
+    games: int,
+    // share of matches, 0..1
+    pick: float,
+    pick-text: string,
+    wr: string,
+    kd: string,
+    hs: string,
+    acs: string,
+}
+
+export struct MapStat {
+    name: string,
+    games: int,
+    record: string,
+    // 0..1
+    wr: float,
+    wr-text: string,
+}
+
+export struct WeaponStat {
+    name: string,
+    icon: image,
+    kills: int,
+    // share of all kills, 0..1
+    share: float,
+    share-text: string,
+    rounds: int,
+    hs: string,
+}
+
+export struct TrendPoint {
+    // 0..1, oldest match on the left
+    x: float,
+    // 0..1 from the top
+    y: float,
+    result: int,
+    label: string,
+}
+
+export struct TrendSeries {
+    name: string,
+    // SVG path in a 1000 x 100 box
+    line: string,
+    points: [TrendPoint],
+    avg-y: float,
+    avg: string,
+    hi: string,
+    lo: string,
+}
+
+export struct GameRow {
+    // 1 win, -1 loss, 0 draw
+    result: int,
+    map: string,
+    agent-icon: image,
+    score: string,
+    kda: string,
+    acs: string,
+    hs: string,
+    when: string,
 }
 
 export global Cols {
@@ -111,6 +184,10 @@ export global App {
     in property <string> loading;
     in property <bool> demo;
     in property <[HistoryRow]> history;
+    in property <string> history-summary;
+    // 0 all, 1 met more than once, 2 teammates, 3 opponents
+    in-out property <int> history-filter;
+    callback history-filter-changed();
     in property <[string]> weapons;
     in-out property <string> weapon: "Vandal";
     in-out property <int> theme-index: 0;
@@ -137,6 +214,20 @@ export global App {
     callback check-for-updates();
     callback check-updates-toggled(bool);
     callback open-releases();
+
+    // My stats. state: 0 idle, 1 loading, 2 ready, 3 message only
+    in property <int> stats-state;
+    in property <string> stats-message;
+    in property <string> stats-progress;
+    in property <string> stats-summary;
+    in property <[StatTile]> stat-tiles;
+    in property <[AgentStat]> stat-agents;
+    in property <[MapStat]> stat-maps;
+    in property <[GameRow]> stat-games;
+    in property <[WeaponStat]> stat-weapons;
+    in property <[TrendSeries]> stat-trends;
+    in-out property <int> stats-queue: 0;
+    callback load-stats(int);
 }
 
 // Which player's card is open. Hovering a row opens it after a short delay
@@ -325,12 +416,13 @@ component PlayerLine inherits Rectangle {
                     border-radius: 4px;
                     background: Theme.muted;
                     clip: true;
+                    property <bool> has-agent: p.agent-icon.width > 0;
                     Image {
-                        source: p.agent-icon;
+                        source: has-agent ? p.agent-icon : p.card-art;
                         width: parent.width;
                         height: parent.height;
                         image-fit: cover;
-                        opacity: p.agent-locked ? 1 : 0.35;
+                        opacity: !has-agent || p.agent-locked ? 1 : 0.35;
                     }
                 }
             }
@@ -798,56 +890,411 @@ component MatchPage inherits Rectangle {
 }
 
 component HistoryPage inherits Rectangle {
-    if App.history.length == 0: VerticalLayout {
-        alignment: center;
-        spacing: 6px;
-        HorizontalLayout { alignment: center; Icon { source: Icons.history; size: 18px; tint: Theme.muted-foreground; } }
-        Muted { text: "No encounters yet. People you play with show up here."; horizontal-alignment: center; font-size: 13px; }
-    }
-    if App.history.length > 0: ScrollView {
-        width: parent.width;
-        height: parent.height;
-        VerticalLayout {
-            padding: 12px;
-            alignment: start;
-            Card {
-                clip: true;
-                VerticalLayout {
-                    Rectangle {
-                        height: 32px;
-                        background: Theme.sidebar;
-                        HorizontalLayout {
-                            padding-left: 12px;
-                            padding-right: 12px;
-                            spacing: 10px;
-                            Head { text: "Player"; horizontal-stretch: 1; }
-                            Head { text: "Last seen as"; width: 180px; }
-                            Head { text: "Matches"; width: 56px; }
-                            Head { text: "Last seen"; width: 64px; }
-                        }
-                    }
-                    for h in App.history: VerticalLayout {
-                        Separator { }
+    VerticalLayout {
+        padding: 12px;
+        spacing: 10px;
+        if App.history-summary != "": HorizontalLayout {
+            spacing: 10px;
+            height: 32px;
+            VerticalLayout {
+                alignment: center;
+                ToggleGroup {
+                    items: ["All", "Met again", "Teammates", "Opponents"];
+                    current <=> App.history-filter;
+                    selected(i) => { App.history-filter-changed(); }
+                }
+            }
+            Muted { text: App.history-summary; vertical-alignment: center; font-size: 13px; }
+            Rectangle { horizontal-stretch: 1; }
+        }
+        if App.history.length == 0: VerticalLayout {
+            vertical-stretch: 1;
+            alignment: center;
+            spacing: 6px;
+            HorizontalLayout { alignment: center; Icon { source: Icons.history; size: 18px; tint: Theme.muted-foreground; } }
+            Muted {
+                text: App.history-summary == "" ? "No encounters yet. People you play with show up here."
+                    : App.history-filter == 1 ? "Nobody you've met more than once yet."
+                    : "Nobody here yet.";
+                horizontal-alignment: center;
+                font-size: 13px;
+            }
+        }
+        if App.history.length > 0: ScrollView {
+            vertical-stretch: 1;
+            VerticalLayout {
+                padding-right: 10px;
+                alignment: start;
+                Card {
+                    clip: true;
+                    VerticalLayout {
                         Rectangle {
-                            height: W.row;
-                            background: hta.has-hover ? Theme.hover : transparent;
-                            hta := TouchArea { }
+                            height: 32px;
                             HorizontalLayout {
                                 padding-left: 12px;
                                 padding-right: 12px;
                                 spacing: 10px;
-                                HorizontalLayout {
-                                    horizontal-stretch: 1;
-                                    spacing: 8px;
-                                    VerticalLayout {
-                                        alignment: center;
-                                        Rectangle { width: 6px; height: 6px; border-radius: 3px; background: h.ally ? Theme.ally : Theme.enemy; }
+                                Head { text: "Player"; horizontal-stretch: 1; }
+                                Head { text: "Last seen as"; width: 180px; }
+                                Head { text: "Last seen"; width: 64px; horizontal-alignment: right; }
+                            }
+                        }
+                        for h in App.history: VerticalLayout {
+                            if h.header != "": VerticalLayout {
+                                Separator { }
+                                Rectangle {
+                                    height: 28px;
+                                    background: Theme.sidebar;
+                                    HorizontalLayout {
+                                        padding-left: 12px;
+                                        Text {
+                                            text: h.header;
+                                            font-family: Theme.font;
+                                            font-size: 12px;
+                                            font-weight: 600;
+                                            color: Theme.muted-foreground;
+                                            vertical-alignment: center;
+                                        }
                                     }
-                                    Label { text: h.name == "" ? "Unknown player" : h.name; font-weight: 500; }
                                 }
-                                Muted { text: h.detail; width: 180px; font-size: 13px; }
-                                Label { text: h.count; width: 56px; }
-                                Muted { text: h.when; width: 64px; font-size: 13px; }
+                            }
+                            Separator { }
+                            Rectangle {
+                                height: W.row;
+                                background: hta.has-hover ? Theme.hover : transparent;
+                                hta := TouchArea { }
+                                HorizontalLayout {
+                                    padding-left: 12px;
+                                    padding-right: 12px;
+                                    spacing: 10px;
+                                    HorizontalLayout {
+                                        horizontal-stretch: 1;
+                                        spacing: 8px;
+                                        VerticalLayout {
+                                            alignment: center;
+                                            Rectangle { width: 6px; height: 6px; border-radius: 3px; background: h.ally ? Theme.ally : Theme.enemy; }
+                                        }
+                                        if h.name != "": Label { text: h.name; font-weight: 500; horizontal-stretch: 0; vertical-alignment: center; }
+                                        if h.name == "": Muted { text: "Name unavailable"; horizontal-stretch: 0; vertical-alignment: center; }
+                                        if h.count > 1: VerticalLayout {
+                                            alignment: center;
+                                            Badge { text: h.count + "×"; secondary: true; height: 18px; }
+                                        }
+                                        Rectangle { horizontal-stretch: 1; }
+                                    }
+                                    Muted { text: h.detail; width: 180px; font-size: 13px; vertical-alignment: center; }
+                                    Muted { text: h.when; width: 64px; font-size: 13px; vertical-alignment: center; horizontal-alignment: right; }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ my stats
+
+// A card row: a divider above, and it grows to share the card's height.
+component Row inherits VerticalLayout {
+    vertical-stretch: 1;
+    Separator { }
+    Rectangle {
+        min-height: 30px;
+        vertical-stretch: 1;
+        background: ta.has-hover ? Theme.hover : transparent;
+        ta := TouchArea { }
+        HorizontalLayout {
+            padding-left: 12px;
+            padding-right: 12px;
+            spacing: 10px;
+            @children
+        }
+    }
+}
+
+component CardTitle inherits Text {
+    font-family: Theme.font;
+    font-size: 13px;
+    font-weight: 600;
+    color: Theme.foreground;
+    vertical-alignment: center;
+    horizontal-stretch: 0;
+}
+
+component CardHead inherits HorizontalLayout {
+    height: 36px;
+    padding-left: 12px;
+    padding-right: 12px;
+    spacing: 10px;
+    @children
+}
+
+component Thumb inherits VerticalLayout {
+    in property <image> source;
+    alignment: center;
+    Rectangle {
+        width: 22px;
+        height: 22px;
+        border-radius: 4px;
+        background: Theme.muted;
+        clip: true;
+        Image { source: root.source; width: parent.width; height: parent.height; image-fit: cover; }
+    }
+}
+
+component Cell inherits Text {
+    font-family: Theme.font;
+    font-size: 13px;
+    color: Theme.foreground;
+    vertical-alignment: center;
+    horizontal-alignment: right;
+}
+
+component TrendChart inherits Rectangle {
+    in property <TrendSeries> s;
+    property <int> tip: -1;
+    // Room so the end dots aren't cut in half.
+    property <length> inset: 8px;
+    property <length> cw: self.width - 2 * inset;
+    property <length> ch: self.height - 2 * inset;
+    // grid: top, average, bottom
+    Rectangle { x: inset; y: inset; width: cw; height: 1px; background: Theme.border; }
+    Rectangle { x: inset; y: inset + ch; width: cw; height: 1px; background: Theme.border; }
+    Rectangle { x: inset; y: inset + s.avg-y * ch; width: cw; height: 1px; background: Theme.ring; opacity: 0.6; }
+    // The line: one rotated bar from each point to the next.
+    for p[i] in s.points: Rectangle {
+        property <TrendPoint> q: s.points[min(i + 1, s.points.length - 1)];
+        property <float> dx: (q.x - p.x) * cw / 1px;
+        property <float> dy: (q.y - p.y) * ch / 1px;
+        property <length> len: sqrt(dx * dx + dy * dy) * 1px;
+        visible: i + 1 < s.points.length;
+        x: inset + (p.x + q.x) / 2 * cw - len / 2;
+        y: inset + (p.y + q.y) / 2 * ch - 0.75px;
+        width: len;
+        height: 1.5px;
+        background: Theme.foreground;
+        transform-rotation: atan2(dy, dx);
+    }
+    for p[i] in s.points: Rectangle {
+        x: inset + p.x * cw - 10px;
+        y: inset + p.y * ch - 10px;
+        width: 20px;
+        height: 20px;
+        Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: root.tip == i ? 9px : 7px;
+            height: self.width;
+            border-radius: self.width / 2;
+            background: p.result > 0 ? Theme.positive : p.result < 0 ? Theme.negative : Theme.muted-foreground;
+            border-width: 1.5px;
+            border-color: Theme.background;
+        }
+        TouchArea {
+            changed has-hover => {
+                if (self.has-hover) { root.tip = i; } else if (root.tip == i) { root.tip = -1; }
+            }
+        }
+    }
+    if tip >= 0 && tip < s.points.length: Rectangle {
+        property <TrendPoint> p: s.points[root.tip];
+        width: label.preferred-width + 16px;
+        height: 24px;
+        x: max(0, min(root.width - self.width, inset + p.x * cw - self.width / 2));
+        y: p.y * ch > 34px ? inset + p.y * ch - self.height - 8px : inset + p.y * ch + 10px;
+        border-radius: 5px;
+        background: Theme.sidebar;
+        border-width: 1px;
+        border-color: Theme.border;
+        label := Text {
+            text: p.label;
+            font-family: Theme.font;
+            font-size: 12px;
+            color: Theme.foreground;
+            vertical-alignment: center;
+            horizontal-alignment: center;
+        }
+    }
+}
+
+component StatsPage inherits Rectangle {
+    init => { App.load-stats(App.stats-queue); }
+    property <bool> has-data: App.stat-tiles.length > 0;
+    property <int> metric: 0;
+    VerticalLayout {
+        padding: 12px;
+        spacing: 10px;
+        // Toolbar
+        HorizontalLayout {
+            spacing: 10px;
+            height: 32px;
+            VerticalLayout {
+                alignment: center;
+                ToggleGroup {
+                    items: ["Competitive", "Unrated", "Swiftplay"];
+                    current <=> App.stats-queue;
+                    selected(i) => { App.load-stats(i); }
+                }
+            }
+            if App.stats-state == 2 || (App.stats-state == 1 && has-data): Muted {
+                text: App.stats-summary;
+                vertical-alignment: center;
+                font-size: 13px;
+            }
+            Rectangle { horizontal-stretch: 1; }
+            if App.stats-state == 1: HorizontalLayout {
+                spacing: 6px;
+                VerticalLayout { alignment: center; Spinner { size: 13px; } }
+                Muted { text: App.stats-progress; vertical-alignment: center; font-size: 13px; }
+            }
+        }
+        if !has-data || App.stats-state == 3: VerticalLayout {
+            vertical-stretch: 1;
+            alignment: center;
+            spacing: 8px;
+            HorizontalLayout {
+                alignment: center;
+                if App.stats-state == 1: Spinner { size: 18px; }
+                if App.stats-state != 1: Icon { source: Icons.trophy; size: 18px; tint: Theme.muted-foreground; }
+            }
+            Muted {
+                text: App.stats-state == 1 ? "Loading your recent matches…" : App.stats-message;
+                horizontal-alignment: center;
+                font-size: 13px;
+            }
+        }
+        if has-data && App.stats-state != 3: VerticalLayout {
+            vertical-stretch: 1;
+            spacing: 10px;
+            // Overview tiles
+            HorizontalLayout {
+                spacing: 10px;
+                for t in App.stat-tiles: Card {
+                    horizontal-stretch: 1;
+                    VerticalLayout {
+                        padding: 12px;
+                        padding-top: 10px;
+                        padding-bottom: 10px;
+                        spacing: 1px;
+                        Muted { text: t.label; font-size: 12px; }
+                        Label { text: t.value; font-size: 19px; font-weight: 600; }
+                        Muted { text: t.sub; font-size: 12px; }
+                    }
+                }
+            }
+            // Trend + recent matches
+            HorizontalLayout {
+                vertical-stretch: 1;
+                spacing: 10px;
+                if App.stat-trends.length > metric: Card {
+                    horizontal-stretch: 2;
+                    VerticalLayout {
+                        padding: 12px;
+                        padding-top: 6px;
+                        spacing: 4px;
+                        HorizontalLayout {
+                            height: 32px;
+                            spacing: 10px;
+                            CardTitle { text: "Trend"; }
+                            Muted {
+                                text: "avg " + App.stat-trends[metric].avg;
+                                font-size: 12px;
+                                vertical-alignment: center;
+                                horizontal-stretch: 0;
+                            }
+                            Rectangle { horizontal-stretch: 1; }
+                            VerticalLayout {
+                                alignment: center;
+                                ToggleGroup {
+                                    items: ["ACS", "K/D", "HS%", "ADR"];
+                                    current <=> root.metric;
+                                }
+                            }
+                        }
+                        HorizontalLayout {
+                            vertical-stretch: 1;
+                            min-height: 90px;
+                            spacing: 6px;
+                            VerticalLayout {
+                                width: 30px;
+                                padding-top: 2px;
+                                padding-bottom: 2px;
+                                Muted { text: App.stat-trends[metric].hi; font-size: 11px; horizontal-alignment: right; }
+                                Rectangle { vertical-stretch: 1; }
+                                Muted { text: App.stat-trends[metric].lo; font-size: 11px; horizontal-alignment: right; }
+                            }
+                            TrendChart { s: App.stat-trends[metric]; horizontal-stretch: 1; }
+                        }
+                    }
+                }
+                Card {
+                    horizontal-stretch: 1;
+                    clip: true;
+                    VerticalLayout {
+                        CardHead { CardTitle { text: "Recent"; } }
+                        for g in App.stat-games: Row {
+                            Text {
+                                text: g.result > 0 ? "W" : g.result < 0 ? "L" : "D";
+                                width: 10px;
+                                font-family: Theme.font;
+                                font-size: 12px;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                                color: g.result > 0 ? Theme.positive : g.result < 0 ? Theme.negative : Theme.muted-foreground;
+                            }
+                            Thumb { source: g.agent-icon; }
+                            Label { text: g.map; font-weight: 500; vertical-alignment: center; horizontal-stretch: 1; }
+                            Cell { text: g.kda; }
+                        }
+                    }
+                }
+            }
+            // Top 3s
+            HorizontalLayout {
+                spacing: 10px;
+                Card {
+                    horizontal-stretch: 1;
+                    clip: true;
+                    VerticalLayout {
+                        CardHead { CardTitle { text: "Top agents"; } }
+                        for a in App.stat-agents: Row {
+                            Thumb { source: a.icon; }
+                            Label { text: a.name; font-weight: 500; vertical-alignment: center; horizontal-stretch: 1; }
+                            Muted { text: a.games == 1 ? "1 game" : a.games + " games"; font-size: 12px; vertical-alignment: center; }
+                            Cell { text: a.wr + " win"; width: 58px; }
+                        }
+                    }
+                }
+                Card {
+                    horizontal-stretch: 1;
+                    clip: true;
+                    VerticalLayout {
+                        CardHead { CardTitle { text: "Top weapons"; } }
+                        for w in App.stat-weapons: Row {
+                            VerticalLayout {
+                                alignment: center;
+                                width: 48px;
+                                Image { source: w.icon; height: 14px; image-fit: contain; colorize: Theme.foreground; }
+                            }
+                            Label { text: w.name; font-weight: 500; vertical-alignment: center; horizontal-stretch: 1; }
+                            Cell { text: w.kills + " kills"; }
+                        }
+                    }
+                }
+                Card {
+                    horizontal-stretch: 1;
+                    clip: true;
+                    VerticalLayout {
+                        CardHead { CardTitle { text: "Top maps"; } }
+                        for m in App.stat-maps: Row {
+                            Label { text: m.name; font-weight: 500; vertical-alignment: center; horizontal-stretch: 1; }
+                            Muted { text: m.record; font-size: 12px; vertical-alignment: center; }
+                            Cell {
+                                text: m.wr-text;
+                                width: 38px;
+                                color: m.wr >= 0.5 ? Theme.positive : Theme.negative;
                             }
                         }
                     }
@@ -1077,7 +1524,7 @@ export component AppWindow inherits Window {
                 VerticalLayout {
                     alignment: center;
                     Tabs {
-                        items: ["Match", "Encounters", "Settings"];
+                        items: ["Match", "Stats", "Encounters", "Settings"];
                         current <=> App.page;
                     }
                 }
@@ -1145,8 +1592,9 @@ export component AppWindow inherits Window {
         Rectangle {
             vertical-stretch: 1;
             if App.page == 0: MatchPage { width: parent.width; height: parent.height; }
-            if App.page == 1: HistoryPage { width: parent.width; height: parent.height; }
-            if App.page == 2: SettingsPage { width: parent.width; height: parent.height; }
+            if App.page == 1: StatsPage { width: parent.width; height: parent.height; }
+            if App.page == 2: HistoryPage { width: parent.width; height: parent.height; }
+            if App.page == 3: SettingsPage { width: parent.width; height: parent.height; }
         }
     }
 }

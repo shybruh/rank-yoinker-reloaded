@@ -24,7 +24,8 @@
 - **Player cards.** Hover a player to see their rank in past acts, their last five matches with map and RR, their loadout, who they queued with and when you last met them. Click to pin the card, and copy their name#tag from it.
 - **Recent form.** Shows each player's last five competitive games as `W L W W L`, newest first.
 - **Parties.** A coloured bar marks players who queued together, on both teams.
-- **Encounters.** A badge marks people you've played with before, and the Encounters tab lists them all.
+- **Your stats.** The Stats tab sums up your last 20 matches in Competitive, Unrated or Swiftplay: win rate, K/D, combat score, headshot %, first kills, rounds won per side, a trend chart, and your top agents, weapons and maps.
+- **Encounters.** A badge marks people you've played with before. The Encounters tab lists them by when you met, filtered to everyone, people you've met more than once, teammates or opponents. Encounters older than 90 days are forgotten.
 - **Optional columns.** You can turn on last act's rank, leaderboard position, and HS%, K/D and RR change from each player's last game in Settings.
 - **Streamer mode respected.** Hidden names show as their agent, and hidden levels stay hidden.
 - **Updates itself.** When a new release is out, an Update button appears in the header. It downloads the release from GitHub, checks it against the release's SHA-256 and restarts. You can turn off the check in Settings.
@@ -47,7 +48,7 @@ It never reads or writes game memory, injects into VALORANT, or touches game fil
 Download `mabat-windows-x64.zip` from the [latest release](../../releases/latest), unzip it, and run `mabat.exe`. You can start it before or after the game.
 
 - `--demo` opens a made-up match, so you can look around without VALORANT running.
-- `--page encounters|settings` opens on that page.
+- `--page stats|encounters|settings` opens on that page.
 - `--card ally:1` (or `enemy:0`) opens that player's card pinned, for screenshots.
 
 Settings and encounter history live in `%APPDATA%\Mabat\config`. Use the **Open** button in Settings to get there.

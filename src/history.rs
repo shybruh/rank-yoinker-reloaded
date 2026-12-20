@@ -7,6 +7,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::data_dir;
 
+/// Encounters older than this are forgotten.
+pub const KEEP_DAYS: i64 = 90;
+/// Players kept at most (least recently seen dropped first).
+const MAX_PLAYERS: usize = 1500;
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct Encounter {
     pub match_id: String,
@@ -49,10 +54,50 @@ impl History {
     }
 
     pub fn load() -> Self {
-        std::fs::read_to_string(Self::path())
+        let mut h: Self = std::fs::read_to_string(Self::path())
             .ok()
             .and_then(|s| serde_json::from_str(s.trim_start_matches('\u{feff}')).ok())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        for k in h.players.values_mut() {
+            // Names saved while the name lookup came back empty.
+            if k.name.starts_with('#') {
+                k.name.clear();
+            }
+        }
+        if h.prune() {
+            h.save();
+        }
+        h
+    }
+
+    /// Drops old encounters and, past the cap, the longest-unseen players.
+    /// Returns whether anything changed.
+    fn prune(&mut self) -> bool {
+        let before: usize = self.players.values().map(|k| k.encounters.len()).sum();
+        let players = self.players.len();
+        let cutoff = now() - KEEP_DAYS * 86400;
+        for k in self.players.values_mut() {
+            k.encounters.retain(|e| e.time >= cutoff);
+        }
+        self.players.retain(|_, k| !k.encounters.is_empty());
+        if self.players.len() > MAX_PLAYERS {
+            let keep: std::collections::HashSet<String> =
+                self.recent(MAX_PLAYERS).into_iter().map(|(id, _, _)| id.clone()).collect();
+            self.players.retain(|id, _| keep.contains(id));
+        }
+        let after: usize = self.players.values().map(|k| k.encounters.len()).sum();
+        before != after || players != self.players.len()
+    }
+
+    /// Players whose name we never got.
+    pub fn unnamed(&self) -> Vec<String> {
+        self.players.iter().filter(|(_, k)| k.name.is_empty()).map(|(id, _)| id.clone()).collect()
+    }
+
+    pub fn set_name(&mut self, puuid: &str, name: String) {
+        if let Some(k) = self.players.get_mut(puuid) {
+            k.name = name;
+        }
     }
 
     pub fn save(&self) {

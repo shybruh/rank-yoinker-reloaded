@@ -28,6 +28,8 @@ pub struct Skin {
 pub struct Weapon {
     pub uuid: String,
     pub name: String,
+    /// White kill-feed silhouette.
+    pub icon: String,
 }
 
 #[derive(Debug, Default)]
@@ -100,6 +102,7 @@ impl Catalog {
                 cat.weapons.push(Weapon {
                     uuid: w["uuid"].as_str().unwrap_or_default().to_lowercase(),
                     name: w["displayName"].as_str().unwrap_or_default().into(),
+                    icon: w["killStreamIcon"].as_str().unwrap_or_default().into(),
                 });
                 let wname = w["displayName"].as_str().unwrap_or_default();
                 for s in w["skins"].as_array().into_iter().flatten() {

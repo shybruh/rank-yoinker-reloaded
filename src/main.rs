@@ -6,6 +6,7 @@ mod demo;
 mod game;
 mod history;
 mod model;
+mod mystats;
 mod riot;
 mod stats;
 mod update;
@@ -44,8 +45,9 @@ fn main() -> anyhow::Result<()> {
         let args: Vec<String> = std::env::args().collect();
         if let Some(p) = args.iter().position(|a| a == "--page").and_then(|i| args.get(i + 1)) {
             app.set_page(match p.as_str() {
-                "encounters" => 1,
-                "settings" => 2,
+                "stats" => 1,
+                "encounters" => 2,
+                "settings" => 3,
                 _ => 0,
             });
         }
@@ -98,8 +100,22 @@ fn main() -> anyhow::Result<()> {
     let app = ui.global::<App>();
     {
         let tx = tx.clone();
+        let weak = ui.as_weak();
         app.on_refresh(move || {
             let _ = tx.send(Command::Refresh);
+            // On the stats page the refresh button reloads those too.
+            if let Some(ui) = weak.upgrade() {
+                let app = ui.global::<App>();
+                if app.get_page() == 1 {
+                    let _ = tx.send(Command::MyStats(app.get_stats_queue() as usize));
+                }
+            }
+        });
+    }
+    {
+        let tx = tx.clone();
+        app.on_load_stats(move |q| {
+            let _ = tx.send(Command::MyStats(q as usize));
         });
     }
     {
@@ -143,6 +159,10 @@ fn main() -> anyhow::Result<()> {
             Err(e) => log::warn!("clipboard: {e}"),
         }
     });
+    {
+        let bridge = bridge.clone();
+        app.on_history_filter_changed(move || bridge.rerender());
+    }
     app.on_open_data_folder(|| {
         let _ = std::process::Command::new("explorer").arg(config::data_dir()).spawn();
     });
@@ -263,8 +283,10 @@ fn main() -> anyhow::Result<()> {
                 let model: Vec<slint::SharedString> = weapons.into_iter().map(Into::into).collect();
                 ui.global::<App>().set_weapons(slint::ModelRc::new(slint::VecModel::from(model)));
             });
+            let stats_bridge = bridge.clone();
             let emit: game::Emit = Arc::new(move |s| bridge.push(s));
-            Worker::new(emit, catalog, config, demo).run(rx).await;
+            let stats_emit: game::StatsEmit = Arc::new(move |r| stats_bridge.push_stats(r));
+            Worker::new(emit, stats_emit, catalog, config, demo).run(rx).await;
         });
     }
 

@@ -47,6 +47,8 @@ pub struct HistoryEntry {
     pub when: String,
     pub count: usize,
     pub ally: bool,
+    /// Last seen, unix seconds.
+    pub time: i64,
 }
 
 #[derive(Debug, Clone, Default)]
