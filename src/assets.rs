@@ -37,6 +37,10 @@ pub struct Catalog {
     pub weapons: Vec<Weapon>,
     pub skins: HashMap<String, Skin>,
     pub tier_icons: HashMap<u32, String>,
+    /// player card id -> small (square) art
+    pub cards: HashMap<String, String>,
+    /// player title id -> text
+    pub titles: HashMap<String, String>,
     pub client_version: Option<String>,
 }
 
@@ -53,13 +57,17 @@ impl Catalog {
             format!("{base}/weapons"),
             format!("{base}/competitivetiers"),
             format!("{base}/version"),
+            format!("{base}/playercards"),
+            format!("{base}/playertitles"),
         ];
-        let (agents, maps, weapons, tiers, version) = tokio::join!(
+        let (agents, maps, weapons, tiers, version, cards, titles) = tokio::join!(
             get(http, &urls[0]),
             get(http, &urls[1]),
             get(http, &urls[2]),
             get(http, &urls[3]),
             get(http, &urls[4]),
+            get(http, &urls[5]),
+            get(http, &urls[6]),
         );
         let mut cat = Catalog::default();
 
@@ -117,6 +125,20 @@ impl Catalog {
                 }
             }
         }
+        if let Ok(v) = cards {
+            for c in v["data"].as_array().into_iter().flatten() {
+                if let (Some(id), Some(art)) = (c["uuid"].as_str(), c["smallArt"].as_str()) {
+                    cat.cards.insert(id.to_lowercase(), art.to_string());
+                }
+            }
+        }
+        if let Ok(v) = titles {
+            for t in v["data"].as_array().into_iter().flatten() {
+                if let (Some(id), Some(text)) = (t["uuid"].as_str(), t["titleText"].as_str()) {
+                    cat.titles.insert(id.to_lowercase(), text.to_string());
+                }
+            }
+        }
         if let Ok(v) = version {
             cat.client_version = v["data"]["riotClientVersion"].as_str().map(str::to_string);
         }
@@ -132,6 +154,17 @@ impl Catalog {
 
     pub fn map_by_id(&self, map_id: &str) -> Option<&MapInfo> {
         self.maps.get(&map_id.to_lowercase())
+    }
+
+    /// Display name for a skin id, empty for the default skin.
+    pub fn skin_name(&self, weapon: &str, skin_id: &str) -> Option<(String, Option<(u8, u8, u8)>)> {
+        let skin = self.skins.get(&skin_id.to_lowercase())?;
+        let name = if skin.name.starts_with("Standard") || skin.name == weapon || skin.name == "Random Favorite Skin" {
+            String::new()
+        } else {
+            skin.name.clone()
+        };
+        Some((name, skin_tier_color(skin.tier.as_deref())))
     }
 }
 
@@ -228,6 +261,8 @@ pub struct Seasons {
     pub previous: Option<String>,
     /// act id (lowercase) -> short label such as "E9 A3"
     pub labels: HashMap<String, String>,
+    /// Act ids up to and including the current one, oldest first.
+    pub acts: Vec<String>,
 }
 
 fn roman(s: &str) -> Option<u32> {
@@ -267,13 +302,21 @@ impl Seasons {
                 current_start = s["StartTime"].as_str().map(str::to_string);
             }
         }
-        if let Some(start) = current_start {
+        if let Some(start) = &current_start {
             out.previous = list
                 .iter()
                 .find(|s| s["Type"] == "act" && s["EndTime"].as_str() == Some(start.as_str()))
                 .and_then(|s| s["ID"].as_str())
                 .map(str::to_lowercase);
         }
+        let mut acts: Vec<(String, String)> = list
+            .iter()
+            .filter(|s| s["Type"] == "act")
+            .filter_map(|s| Some((s["StartTime"].as_str()?.to_string(), s["ID"].as_str()?.to_lowercase())))
+            .filter(|(start, _)| current_start.as_deref().is_none_or(|c| start.as_str() <= c))
+            .collect();
+        acts.sort();
+        out.acts = acts.into_iter().map(|(_, id)| id).collect();
         let mut episode: Option<String> = None;
         for s in &list {
             let name = s["Name"].as_str().unwrap_or_default();

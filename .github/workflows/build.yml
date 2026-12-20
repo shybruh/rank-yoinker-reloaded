@@ -18,6 +18,18 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
+      # The in-app updater compares the tag with the version built into the
+      # exe, so a mismatch would make every copy offer the same update forever.
+      - name: Check tag matches Cargo.toml
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+          if ("v$version" -ne "${{ github.ref_name }}") {
+            Write-Error "Tag ${{ github.ref_name }} does not match Cargo.toml version $version"
+            exit 1
+          }
+
       - name: Build
         run: cargo build --release --locked
 

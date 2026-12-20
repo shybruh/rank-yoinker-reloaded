@@ -53,6 +53,8 @@ pub struct Config {
     pub theme: String,
     pub columns: Columns,
     pub track_encounters: bool,
+    /// Look for a new release on GitHub at startup and every few hours.
+    pub check_updates: bool,
 }
 
 impl Default for Config {
@@ -62,6 +64,7 @@ impl Default for Config {
             theme: "system".into(),
             columns: Columns::default(),
             track_encounters: true,
+            check_updates: true,
         }
     }
 }

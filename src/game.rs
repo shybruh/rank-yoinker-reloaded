@@ -9,7 +9,7 @@ use futures::StreamExt;
 use serde_json::Value;
 use tokio::sync::{Mutex, mpsc};
 
-use crate::assets::{Catalog, Seasons, queue_name, skin_tier_color};
+use crate::assets::{Catalog, Seasons, queue_name};
 use crate::config::Config;
 use crate::history::{self, Encounter, History};
 use crate::model::{HistoryEntry, Phase, PlayerView, Snapshot};
@@ -17,6 +17,11 @@ use crate::riot::{Presence, RiotClient};
 use crate::stats::{self, PlayerData};
 
 const SKIN_SOCKET: &str = "bcef87d6-209b-46c6-8b19-fbe40bd95abc";
+/// Weapons listed on the player card.
+const CARD_WEAPONS: [&str; 5] = ["Vandal", "Phantom", "Operator", "Sheriff", "Melee"];
+
+/// weapon uuid -> equipped skin id
+type Loadout = HashMap<String, String>;
 
 #[derive(Debug)]
 pub enum Command {
@@ -37,6 +42,8 @@ struct RawPlayer {
     level: Option<u32>,
     hide_level: bool,
     incognito: bool,
+    card: Option<String>,
+    title: Option<String>,
 }
 
 impl RawPlayer {
@@ -50,6 +57,8 @@ impl RawPlayer {
             level: id["AccountLevel"].as_u64().map(|l| l as u32),
             hide_level: id["HideAccountLevel"].as_bool().unwrap_or(false),
             incognito: id["Incognito"].as_bool().unwrap_or(false),
+            card: id["PlayerCardID"].as_str().map(str::to_lowercase),
+            title: id["PlayerTitleID"].as_str().map(str::to_lowercase),
         }
     }
 }
@@ -64,6 +73,7 @@ pub struct Worker {
     cache: HashMap<String, PlayerData>,
     match_cache: Arc<Mutex<HashMap<String, Value>>>,
     names: HashMap<String, (String, String)>,
+    loadouts: HashMap<String, Loadout>,
     last_key: String,
     last: Snapshot,
     demo: bool,
@@ -95,6 +105,7 @@ impl Worker {
             cache: HashMap::new(),
             match_cache: Arc::new(Mutex::new(HashMap::new())),
             names: HashMap::new(),
+            loadouts: HashMap::new(),
             last_key: String::new(),
             last: Snapshot::default(),
             demo,
@@ -239,6 +250,7 @@ impl Worker {
         if matches!(self.last.phase, Phase::Pregame | Phase::InGame) {
             self.cache.clear();
             self.match_cache.lock().await.clear();
+            self.loadouts.clear();
         }
         let mut members: Vec<RawPlayer> = presences
             .iter()
@@ -251,6 +263,8 @@ impl Worker {
                 level: p.account_level,
                 hide_level: false,
                 incognito: false,
+                card: p.card_id.clone(),
+                title: p.title_id.clone(),
             })
             .collect();
         if !members.iter().any(|m| m.puuid == c.puuid) {
@@ -262,6 +276,8 @@ impl Worker {
                 level: mine.account_level,
                 hide_level: false,
                 incognito: false,
+                card: mine.card_id.clone(),
+                title: mine.title_id.clone(),
             });
         }
         let mut ids: Vec<_> = members.iter().map(|m| m.puuid.clone()).collect();
@@ -280,7 +296,7 @@ impl Worker {
             ally_title: "Your party".into(),
             ..Default::default()
         };
-        self.build(c, base, members, &party_ids, &HashMap::new(), &HashMap::new(), "", None).await
+        self.build(c, base, members, &party_ids, &HashMap::new(), "", None).await
     }
 
     async fn pregame(&mut self, c: &Arc<RiotClient>, presences: &[Presence], mine: &Presence, mode: String) -> anyhow::Result<()> {
@@ -306,11 +322,9 @@ impl Worker {
         let mode = m["QueueID"].as_str().map(queue_name).filter(|_| mode != "Custom Game").unwrap_or(mode);
         let party = self.my_party(presences, mine);
         let parties = parties(presences, &players);
-        let skins = if first_time || self.last.ally.iter().all(|p| p.skin.is_empty()) {
-            self.skins(c, &format!("/pregame/v1/matches/{match_id}/loadouts"), &players).await
-        } else {
-            self.last.ally.iter().map(|p| (p.puuid.clone(), (p.skin.clone(), p.skin_color))).collect()
-        };
+        if first_time || self.loadouts.is_empty() {
+            self.fetch_loadouts(c, &format!("/pregame/v1/matches/{match_id}/loadouts"), &players).await;
+        }
         let locked = players.iter().filter(|p| p.locked).count();
         let base = Snapshot {
             phase: Phase::Pregame,
@@ -323,7 +337,7 @@ impl Worker {
             ally_title: "Your team".into(),
             ..Default::default()
         };
-        self.build(c, base, players, &party, &parties, &skins, &team_id, None).await
+        self.build(c, base, players, &party, &parties, &team_id, None).await
     }
 
     async fn ingame(&mut self, c: &Arc<RiotClient>, presences: &[Presence], mine: &Presence, mode: String) -> anyhow::Result<()> {
@@ -354,7 +368,7 @@ impl Worker {
             .unwrap_or(mode);
         let party = self.my_party(presences, mine);
         let parties = parties(presences, &players);
-        let skins = self.skins(c, &format!("/core-game/v1/matches/{match_id}/loadouts"), &players).await;
+        self.fetch_loadouts(c, &format!("/core-game/v1/matches/{match_id}/loadouts"), &players).await;
         let teams: HashSet<_> = players.iter().map(|p| p.team.as_str()).collect();
         let ffa = teams.len() > 2;
         let base = Snapshot {
@@ -370,7 +384,7 @@ impl Worker {
             ..Default::default()
         };
         let team = if ffa { String::new() } else { my_team };
-        self.build(c, base, players, &party, &parties, &skins, &team, Some(&match_id)).await
+        self.build(c, base, players, &party, &parties, &team, Some(&match_id)).await
     }
 
     fn my_party(&self, presences: &[Presence], mine: &Presence) -> HashSet<String> {
@@ -382,11 +396,8 @@ impl Worker {
             .collect()
     }
 
-    async fn skins(&self, c: &RiotClient, path: &str, players: &[RawPlayer]) -> HashMap<String, (String, Option<(u8, u8, u8)>)> {
-        let weapon = self.config.read().unwrap().weapon.clone();
-        let mut out = HashMap::new();
-        let Some(wid) = self.catalog.weapon_uuid(&weapon).map(str::to_string) else { return out };
-        let Ok((_, v)) = c.glz(path).await else { return out };
+    async fn fetch_loadouts(&mut self, c: &RiotClient, path: &str, players: &[RawPlayer]) {
+        let Ok((_, v)) = c.glz(path).await else { return };
         for (i, entry) in v["Loadouts"].as_array().into_iter().flatten().enumerate() {
             let loadout = if entry["Loadout"].is_object() { &entry["Loadout"] } else { entry };
             let subject = entry["Subject"]
@@ -395,16 +406,24 @@ impl Worker {
                 .map(str::to_string)
                 .or_else(|| players.get(i).map(|p| p.puuid.clone()));
             let Some(subject) = subject else { continue };
-            let skin_id = loadout["Items"][&wid]["Sockets"][SKIN_SOCKET]["Item"]["ID"]
-                .as_str()
-                .unwrap_or_default()
-                .to_lowercase();
-            if let Some(skin) = self.catalog.skins.get(&skin_id) {
-                let name = if skin.name.starts_with("Standard") || skin.name == weapon { String::new() } else { skin.name.clone() };
-                out.insert(subject, (name, skin_tier_color(skin.tier.as_deref())));
-            }
+            let items: Loadout = loadout["Items"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .filter_map(|(weapon, item)| {
+                    let skin = item["Sockets"][SKIN_SOCKET]["Item"]["ID"].as_str()?;
+                    Some((weapon.to_lowercase(), skin.to_lowercase()))
+                })
+                .collect();
+            self.loadouts.insert(subject, items);
         }
-        out
+    }
+
+    /// Skin name and tier colour of `weapon` in a player's loadout.
+    fn skin(&self, puuid: &str, weapon: &str) -> Option<(String, Option<(u8, u8, u8)>)> {
+        let wid = self.catalog.weapon_uuid(weapon)?;
+        let skin_id = self.loadouts.get(puuid)?.get(wid)?;
+        self.catalog.skin_name(weapon, skin_id)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -415,7 +434,6 @@ impl Worker {
         mut players: Vec<RawPlayer>,
         my_party: &HashSet<String>,
         parties: &HashMap<String, usize>,
-        skins: &HashMap<String, (String, Option<(u8, u8, u8)>)>,
         my_team: &str,
         match_id: Option<&str>,
     ) -> anyhow::Result<()> {
@@ -446,13 +464,45 @@ impl Worker {
             }
         }
 
+        let weapon = self.config.read().unwrap().weapon.clone();
         let to_view = |p: &RawPlayer| -> PlayerView {
             let is_self = p.puuid == c.puuid;
             let in_party = my_party.contains(&p.puuid);
             let agent = self.catalog.agents.get(&p.agent);
             let (name, tag) = self.names.get(&p.puuid).cloned().unwrap_or_default();
             let hidden = p.incognito && !is_self && !in_party;
-            let (skin, skin_color) = skins.get(&p.puuid).cloned().unwrap_or_default();
+            let (skin, skin_color) = self.skin(&p.puuid, &weapon).unwrap_or_default();
+            let loadout = if self.loadouts.contains_key(&p.puuid) {
+                CARD_WEAPONS
+                    .iter()
+                    .filter_map(|w| self.skin(&p.puuid, w).map(|(s, col)| (w.to_string(), s, col)))
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            let met = if is_self || in_party {
+                String::new()
+            } else {
+                match self.history.met(&p.puuid, match_id.unwrap_or_default()) {
+                    Some((count, last, ally, agent)) => {
+                        let mut parts = vec![
+                            if count == 1 { "1 match".to_string() } else { format!("{count} matches") },
+                            format!("last {}", history::ago(last)),
+                        ];
+                        let agent = self.catalog.agents.get(&agent).map(|a| a.name.clone());
+                        parts.push(match (ally, count - ally) {
+                            (a, 0) => format!("{} as teammate", if a == 1 { "once".into() } else { format!("{a}×") }),
+                            (0, e) => format!("{} as opponent", if e == 1 { "once".into() } else { format!("{e}×") }),
+                            (a, e) => format!("{a} with, {e} against"),
+                        });
+                        if let Some(agent) = agent {
+                            parts.push(format!("was {agent}"));
+                        }
+                        parts.join(" · ")
+                    }
+                    None => "First time you've met".into(),
+                }
+            };
             PlayerView {
                 puuid: p.puuid.clone(),
                 name: if hidden { agent.map(|a| a.name.clone()).unwrap_or_else(|| "Hidden player".into()) } else { name },
@@ -468,9 +518,25 @@ impl Worker {
                 skin_color,
                 data: self.cache.get(&p.puuid).cloned(),
                 seen: seen_map.get(&p.puuid).cloned(),
+                card: if hidden { String::new() } else { p.card.as_ref().and_then(|id| self.catalog.cards.get(id)).cloned().unwrap_or_default() },
+                title: if hidden { String::new() } else { p.title.as_ref().and_then(|id| self.catalog.titles.get(id)).cloned().unwrap_or_default() },
+                loadout,
+                party_with: Vec::new(),
+                met,
             }
         };
-        let views: Vec<PlayerView> = players.iter().map(to_view).collect();
+        let mut views: Vec<PlayerView> = players.iter().map(to_view).collect();
+        // Party members by name (hidden players by agent).
+        for i in 0..views.len() {
+            let Some(party) = views[i].party else { continue };
+            let others = views
+                .iter()
+                .enumerate()
+                .filter(|(j, v)| *j != i && v.party == Some(party))
+                .map(|(_, v)| if v.is_self { "you".to_string() } else { v.name.clone() })
+                .collect();
+            views[i].party_with = others;
+        }
         let split = |views: &[PlayerView]| -> (Vec<PlayerView>, Vec<PlayerView>) {
             let mut ally = vec![];
             let mut enemy = vec![];
@@ -491,15 +557,17 @@ impl Worker {
         if !todo.is_empty() {
             let seasons = self.seasons.clone();
             let mc = self.match_cache.clone();
+            let cat = self.catalog.clone();
             let details = self.config.read().unwrap().columns.needs_match_details();
             let mut stream = futures::stream::iter(todo.into_iter().map(|id| {
                 let c = c.clone();
                 let seasons = seasons.clone();
                 let mc = mc.clone();
+                let cat = cat.clone();
                 async move {
                     let (rank, st) = tokio::join!(
                         stats::fetch_rank(&c, &id, &seasons),
-                        stats::fetch_match_stats(&c, &id, &mc, details)
+                        stats::fetch_match_stats(&c, &id, &mc, &cat, details)
                     );
                     (id, PlayerData { rank, stats: st })
                 }

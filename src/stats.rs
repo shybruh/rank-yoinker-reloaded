@@ -5,7 +5,10 @@ use std::collections::HashMap;
 
 use serde_json::Value;
 
-use crate::assets::{BEFORE_ASCENDANT_SEASONS, Seasons};
+use crate::assets::{BEFORE_ASCENDANT_SEASONS, Catalog, Seasons};
+
+/// How many past acts the player card shows.
+const ACT_HISTORY: usize = 6;
 use crate::riot::RiotClient;
 
 #[derive(Debug, Clone, Default)]
@@ -18,6 +21,23 @@ pub struct RankInfo {
     pub peak_label: String,
     pub winrate: Option<u32>,
     pub games: u32,
+    pub wins: u32,
+    /// Rank at the end of each recent act, oldest first (current act last).
+    pub acts: Vec<ActRank>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct ActRank {
+    pub label: String,
+    pub tier: u32,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct RecentMatch {
+    pub map: String,
+    /// RR earned, AFK penalty included.
+    pub delta: i32,
+    pub start: i64,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -29,6 +49,8 @@ pub struct MatchStats {
     pub last_active: Option<i64>,
     /// Last competitive results, most recent first: 1 win, -1 loss, 0 draw/unknown.
     pub recent: Vec<i8>,
+    /// The same matches with map, RR and time, most recent first.
+    pub matches: Vec<RecentMatch>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -76,16 +98,43 @@ pub fn parse_rank(mmr: &Value, seasons: &Seasons) -> RankInfo {
         .unwrap_or_default();
 
     let info = current.map(|c| &mmr["QueueSkills"]["competitive"]["SeasonalInfoBySeasonID"][c]);
-    let (winrate, games) = match info {
+    let (winrate, games, wins) = match info {
         Some(i) if i["NumberOfGames"].as_u64().unwrap_or(0) > 0 => {
             let games = i["NumberOfGames"].as_u64().unwrap_or(0);
             let wins = i["NumberOfWinsWithPlacements"].as_u64().unwrap_or(0);
-            (Some((wins * 100 / games) as u32), games as u32)
+            (Some((wins * 100 / games) as u32), games as u32, wins as u32)
         }
-        _ => (None, 0),
+        _ => (None, 0, 0),
     };
 
-    RankInfo { tier, rr, leaderboard, prev_tier, peak_tier: peak, peak_label, winrate, games }
+    // Seasonal info keyed by lowercase act id.
+    let by_act: HashMap<String, &Value> = mmr["QueueSkills"]["competitive"]["SeasonalInfoBySeasonID"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .map(|(k, v)| (k.to_lowercase(), v))
+        .collect();
+    let mut acts: Vec<ActRank> = seasons
+        .acts
+        .iter()
+        .filter_map(|id| {
+            let info = by_act.get(id)?;
+            let games = info["NumberOfGames"].as_u64().unwrap_or(0) as u32;
+            let mut tier = info["CompetitiveTier"].as_u64().unwrap_or(0) as u32;
+            if BEFORE_ASCENDANT_SEASONS.contains(&id.as_str()) && tier > 20 {
+                tier += 3;
+            }
+            if tier <= 2 && games == 0 {
+                return None;
+            }
+            Some(ActRank { label: seasons.labels.get(id).cloned().unwrap_or_default(), tier: if tier <= 2 { 0 } else { tier } })
+        })
+        .collect();
+    if acts.len() > ACT_HISTORY {
+        acts.drain(..acts.len() - ACT_HISTORY);
+    }
+
+    RankInfo { tier, rr, leaderboard, prev_tier, peak_tier: peak, peak_label, winrate, games, wins, acts }
 }
 
 pub async fn fetch_rank(client: &RiotClient, puuid: &str, seasons: &Seasons) -> RankInfo {
@@ -107,6 +156,7 @@ pub async fn fetch_match_stats(
     client: &RiotClient,
     puuid: &str,
     match_cache: &tokio::sync::Mutex<HashMap<String, Value>>,
+    catalog: &Catalog,
     want_details: bool,
 ) -> MatchStats {
     let path = format!("/mmr/v1/players/{puuid}/competitiveupdates?startIndex=0&endIndex=5&queue=competitive");
@@ -125,7 +175,16 @@ pub async fn fetch_match_stats(
             _ => 0,
         })
         .collect();
+    let recent_matches = matches
+        .iter()
+        .map(|m| RecentMatch {
+            map: catalog.map_by_id(m["MapID"].as_str().unwrap_or_default()).map(|m| m.name.clone()).unwrap_or_default(),
+            delta: m["RankedRatingEarned"].as_i64().unwrap_or(0) as i32 - m["AFKPenalty"].as_i64().unwrap_or(0).abs() as i32,
+            start: m["MatchStartTime"].as_i64().unwrap_or(0) / 1000,
+        })
+        .collect();
     let mut out = MatchStats {
+        matches: recent_matches,
         rr_delta: summary["RankedRatingEarned"].as_i64().map(|v| v as i32),
         afk_penalty: summary["AFKPenalty"].as_i64().unwrap_or(0) as i32,
         last_active: summary["MatchStartTime"].as_i64().map(|t| t / 1000),

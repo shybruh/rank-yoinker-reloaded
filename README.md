@@ -21,11 +21,13 @@
 
 - **Live match view.** Updates by itself as you move from the menus to agent select to the match. Just leave it open.
 - **Per-player stats.** Shows each player's agent, rank and RR, peak rank with the act, win rate, account level and the skin on a weapon you pick.
+- **Player cards.** Hover a player to see their rank in past acts, their last five matches with map and RR, their loadout, who they queued with and when you last met them. Click to pin the card, and copy their name#tag from it.
 - **Recent form.** Shows each player's last five competitive games as `W L W W L`, newest first.
 - **Parties.** A coloured bar marks players who queued together, on both teams.
 - **Encounters.** A badge marks people you've played with before, and the Encounters tab lists them all.
 - **Optional columns.** You can turn on last act's rank, leaderboard position, and HS%, K/D and RR change from each player's last game in Settings.
 - **Streamer mode respected.** Hidden names show as their agent, and hidden levels stay hidden.
+- **Updates itself.** When a new release is out, an Update button appears in the header. It downloads the release from GitHub, checks it against the release's SHA-256 and restarts. You can turn off the check in Settings.
 - **Small and fast.** A single ~20 MB exe with no installer and no runtime to install. It has light and dark themes.
 
 <img src="docs/settings.png" alt="Settings page with theme, weapon and column options">
@@ -46,6 +48,7 @@ Download `mabat-windows-x64.zip` from the [latest release](../../releases/latest
 
 - `--demo` opens a made-up match, so you can look around without VALORANT running.
 - `--page encounters|settings` opens on that page.
+- `--card ally:1` (or `enemy:0`) opens that player's card pinned, for screenshots.
 
 Settings and encounter history live in `%APPDATA%\Mabat\config`. Use the **Open** button in Settings to get there.
 

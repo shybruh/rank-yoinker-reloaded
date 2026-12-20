@@ -9,7 +9,8 @@ use slint::{ComponentHandle, Color, Image, ModelRc, Rgba8Pixel, SharedPixelBuffe
 
 use crate::assets::{rank_color, rank_name};
 use crate::model::{Phase, PlayerView, Snapshot};
-use crate::{App, AppWindow, HistoryRow, PlayerRow};
+use crate::history::ago;
+use crate::{ActCell, App, AppWindow, GearCell, HistoryRow, MatchCell, PlayerRow};
 
 const PARTY_COLORS: [(u8, u8, u8); 7] = [
     (227, 67, 67),
@@ -141,6 +142,29 @@ impl Bridge {
             skin_color: p.skin_color.map(rgb).unwrap_or_default(),
             has_skin_color: p.skin_color.is_some(),
             seen: p.seen.clone().unwrap_or_default().into(),
+            card_art: self.image(&p.card),
+            has_card: !p.card.is_empty(),
+            title: p.title.clone().into(),
+            met: p.met.clone().into(),
+            party_with: p.party_with.join(", ").into(),
+            copy_text: if p.hidden || p.name.is_empty() {
+                "".into()
+            } else if p.tag.is_empty() {
+                p.name.clone().into()
+            } else {
+                format!("{}#{}", p.name, p.tag).into()
+            },
+            loadout: ModelRc::new(VecModel::from(
+                p.loadout
+                    .iter()
+                    .map(|(w, skin, col)| GearCell {
+                        weapon: w.clone().into(),
+                        skin: skin.clone().into(),
+                        color: col.map(rgb).unwrap_or_default(),
+                        has_color: col.is_some(),
+                    })
+                    .collect::<Vec<_>>(),
+            )),
             ..Default::default()
         };
         if let Some(d) = &p.data {
@@ -157,11 +181,33 @@ impl Bridge {
             row.leaderboard = if r.leaderboard > 0 { format!("#{}", r.leaderboard) } else { "—".into() }.into();
             row.wr = r.winrate.map(|w| format!("{w}%")).unwrap_or_else(|| "—".into()).into();
             row.games = if r.games > 0 { format!("{} games", r.games).into() } else { "".into() };
+            row.record = match r.winrate {
+                Some(wr) if r.games > 0 => format!("{}W {}L · {wr}% this act", r.wins, r.games - r.wins).into(),
+                _ => "".into(),
+            };
+            let acts: Vec<ActCell> = r
+                .acts
+                .iter()
+                .map(|a| ActCell { label: a.label.clone().into(), icon: self.tier_icon(s, a.tier) })
+                .collect();
+            row.acts = ModelRc::new(VecModel::from(acts));
             let st = &d.stats;
             row.hs = st.hs.map(|h| format!("{h}%")).unwrap_or_else(|| "—".into()).into();
             row.kd = st.kd.map(|k| format!("{k:.2}")).unwrap_or_else(|| "—".into()).into();
             let recent: Vec<i32> = st.recent.iter().map(|&r| r as i32).collect();
             row.recent = ModelRc::new(VecModel::from(recent));
+            let matches: Vec<MatchCell> = st
+                .matches
+                .iter()
+                .zip(&st.recent)
+                .map(|(m, &r)| MatchCell {
+                    result: r as i32,
+                    map: m.map.clone().into(),
+                    delta: if m.delta > 0 { format!("+{}", m.delta) } else if m.delta < 0 { format!("−{}", -m.delta) } else { "0".into() }.into(),
+                    when: if m.start > 0 { ago(m.start).into() } else { "".into() },
+                })
+                .collect();
+            row.matches = ModelRc::new(VecModel::from(matches));
             if let Some(delta) = st.rr_delta {
                 let delta = delta - st.afk_penalty.abs();
                 row.delta = if delta >= 0 { format!("+{delta}") } else { format!("−{}", delta.abs()) }.into();

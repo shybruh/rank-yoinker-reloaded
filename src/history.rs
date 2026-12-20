@@ -69,6 +69,16 @@ impl History {
         Some((past.len(), last))
     }
 
+    /// Earlier meetings for the player card: (matches, last seen, as teammate,
+    /// agent they played last time).
+    pub fn met(&self, puuid: &str, current_match: &str) -> Option<(usize, i64, usize, String)> {
+        let k = self.players.get(puuid)?;
+        let past: Vec<_> = k.encounters.iter().filter(|e| e.match_id != current_match).collect();
+        let last = past.iter().max_by_key(|e| e.time)?;
+        let ally = past.iter().filter(|e| e.ally).count();
+        Some((past.len(), last.time, ally, last.agent.clone()))
+    }
+
     pub fn record(&mut self, puuid: &str, name: &str, enc: Encounter) {
         let k = self.players.entry(puuid.to_string()).or_default();
         if !name.is_empty() {

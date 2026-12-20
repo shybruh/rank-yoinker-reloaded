@@ -4,6 +4,26 @@ import { Icon, Label, Muted, Card, Separator, Badge, Button, Switch, ToggleGroup
 
 export { Theme }
 
+export struct ActCell {
+    label: string,
+    icon: image,
+}
+
+export struct MatchCell {
+    // 1 win, -1 loss, 0 draw
+    result: int,
+    map: string,
+    delta: string,
+    when: string,
+}
+
+export struct GearCell {
+    weapon: string,
+    skin: string,
+    color: color,
+    has-color: bool,
+}
+
 export struct PlayerRow {
     name: string,
     tag: string,
@@ -38,6 +58,17 @@ export struct PlayerRow {
     seen: string,
     // most recent first: 1 win, -1 loss, 0 draw
     recent: [int],
+    // player card details
+    card-art: image,
+    has-card: bool,
+    title: string,
+    record: string,
+    acts: [ActCell],
+    matches: [MatchCell],
+    met: string,
+    party-with: string,
+    loadout: [GearCell],
+    copy-text: string,
 }
 
 export struct HistoryRow {
@@ -93,6 +124,67 @@ export global App {
     callback theme-selected(int);
     callback track-toggled(bool);
     callback open-data-folder();
+    callback copy(string);
+
+    // Updates. state: 0 idle, 1 checking, 2 up to date, 3 available,
+    // 4 downloading, 5 failed
+    in property <int> update-state;
+    in property <string> update-version;
+    in property <float> update-progress;
+    in property <string> update-error;
+    in-out property <bool> check-updates: true;
+    callback update-now();
+    callback check-for-updates();
+    callback check-updates-toggled(bool);
+    callback open-releases();
+}
+
+// Which player's card is open. Hovering a row opens it after a short delay
+// (instantly once a card is already showing); clicking pins it.
+export global Hover {
+    in-out property <bool> ally;
+    in-out property <int> index: -1;
+    in-out property <length> row-y;
+    in-out property <bool> pinned;
+    in-out property <bool> want-ally;
+    in-out property <int> want: -1;
+    in-out property <length> want-y;
+    in-out property <bool> card-hover;
+
+    public function show() {
+        ally = want-ally;
+        index = want;
+        row-y = want-y;
+    }
+    public function enter(a: bool, i: int, y: length) {
+        want-ally = a;
+        want = i;
+        want-y = y;
+        if (!pinned && index >= 0) {
+            show();
+        }
+    }
+    public function leave(a: bool, i: int) {
+        if (want == i && want-ally == a) {
+            want = -1;
+        }
+    }
+    public function toggle(a: bool, i: int, y: length) {
+        if (pinned && index == i && ally == a) {
+            pinned = false;
+        } else {
+            ally = a;
+            index = i;
+            row-y = y;
+            pinned = true;
+        }
+    }
+    public function close() {
+        pinned = false;
+        index = -1;
+        want = -1;
+        card-hover = false;
+    }
 }
 
 // Column widths shared by header and rows.
@@ -179,9 +271,21 @@ component PlayerLine inherits Rectangle {
     in property <PlayerRow> p;
     in property <float> k: 1;
     in property <length> row-h: W.row;
+    in property <int> index;
+    in property <bool> ally;
+    property <bool> open: Hover.index == index && Hover.ally == ally;
     height: row-h;
-    background: p.is-self ? Theme.accent : ta.has-hover ? Theme.hover : transparent;
-    ta := TouchArea { }
+    background: p.is-self ? Theme.accent : (ta.has-hover || open) ? Theme.hover : transparent;
+    ta := TouchArea {
+        changed has-hover => {
+            if (self.has-hover) {
+                Hover.enter(root.ally, root.index, root.absolute-position.y);
+            } else {
+                Hover.leave(root.ally, root.index);
+            }
+        }
+        clicked => { Hover.toggle(root.ally, root.index, root.absolute-position.y); }
+    }
 
     if p.has-party: Rectangle {
         x: 0;
@@ -264,6 +368,7 @@ component TeamTable inherits Card {
     in property <color> tint;
     in property <length> row-h: W.row;
     in property <float> k: 1;
+    in property <bool> is-ally;
     clip: true;
     VerticalLayout {
         Rectangle {
@@ -303,9 +408,255 @@ component TeamTable inherits Card {
                 if Cols.level: Head { width: W.level * k; text: "Lvl"; }
             }
         }
-        for r in rows: VerticalLayout {
+        for r[i] in rows: VerticalLayout {
             Separator { }
-            PlayerLine { p: r; k: root.k; row-h: root.row-h; }
+            PlayerLine { p: r; k: root.k; row-h: root.row-h; index: i; ally: root.is-ally; }
+        }
+    }
+}
+
+// ------------------------------------------------------------ player card
+
+component Caption inherits Text {
+    font-family: Theme.font;
+    font-size: 11px;
+    font-weight: 500;
+    color: Theme.muted-foreground;
+    vertical-alignment: center;
+}
+
+component PlayerCard inherits Rectangle {
+    in property <PlayerRow> p;
+    in property <bool> pinned;
+    property <bool> copied;
+    width: 460px;
+    height: lay.preferred-height;
+    background: Theme.card;
+    border-color: Theme.border;
+    border-width: 1px;
+    border-radius: Theme.radius-lg;
+    drop-shadow-blur: 24px;
+    drop-shadow-offset-y: 8px;
+    drop-shadow-color: Theme.dark ? #00000080 : #0000002a;
+
+    Timer {
+        interval: 1200ms;
+        running: root.copied;
+        triggered => { root.copied = false; }
+    }
+
+    TouchArea {
+        changed has-hover => { Hover.card-hover = self.has-hover; }
+        clicked => { Hover.pinned = true; }
+
+        lay := VerticalLayout {
+            padding: 12px;
+            spacing: 10px;
+
+            // Who
+            HorizontalLayout {
+                spacing: 10px;
+                Rectangle {
+                    width: 40px;
+                    height: 40px;
+                    border-radius: 6px;
+                    background: Theme.muted;
+                    clip: true;
+                    Image {
+                        source: p.has-card ? p.card-art : p.agent-icon;
+                        width: parent.width;
+                        height: parent.height;
+                        image-fit: cover;
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 2px;
+                    horizontal-stretch: 1;
+                    HorizontalLayout {
+                        spacing: 4px;
+                        if p.hidden: VerticalLayout {
+                            alignment: center;
+                            Icon { source: Icons.eye-off; size: 12px; tint: Theme.muted-foreground; }
+                        }
+                        Label { text: p.name; font-size: 14px; font-weight: 600; horizontal-stretch: 0; }
+                        if p.tag != "": Muted { text: "#" + p.tag; font-size: 13px; horizontal-stretch: 0; }
+                        Rectangle { horizontal-stretch: 1; }
+                    }
+                    Muted { text: p.title != "" ? p.title : p.subtitle; }
+                }
+                if p.copy-text != "": VerticalLayout {
+                    alignment: start;
+                    Button {
+                        variant: 2;
+                        height: 28px;
+                        icon: root.copied ? Icons.check : Icons.copy;
+                        has-icon: true;
+                        clicked => {
+                            App.copy(p.copy-text);
+                            root.copied = true;
+                        }
+                    }
+                }
+                VerticalLayout {
+                    alignment: start;
+                    Button {
+                        variant: 2;
+                        height: 28px;
+                        icon: root.pinned ? Icons.x : Icons.pin;
+                        has-icon: true;
+                        clicked => {
+                            if (root.pinned) {
+                                Hover.close();
+                            } else {
+                                Hover.pinned = true;
+                            }
+                        }
+                    }
+                }
+            }
+
+            Separator { }
+
+            // Rank this act
+            HorizontalLayout {
+                spacing: 10px;
+                if p.loading: VerticalLayout {
+                    alignment: center;
+                    Skeleton { width: 120px; height: 10px; }
+                }
+                if !p.loading: VerticalLayout {
+                    alignment: center;
+                    Image { source: p.rank-icon; width: 30px; height: 30px; image-fit: contain; }
+                }
+                if !p.loading: VerticalLayout {
+                    alignment: center;
+                    spacing: 2px;
+                    horizontal-stretch: 1;
+                    HorizontalLayout {
+                        spacing: 6px;
+                        Label { text: p.rank-name; font-weight: 600; horizontal-stretch: 0; }
+                        if p.rr != "": Muted { text: p.rr; horizontal-stretch: 0; }
+                        Rectangle { horizontal-stretch: 1; }
+                    }
+                    Muted { text: p.record != "" ? p.record : "No ranked games this act"; }
+                }
+                if !p.loading && p.peak-name != "Unranked": VerticalLayout {
+                    alignment: center;
+                    spacing: 3px;
+                    Caption { text: "Peak" + (p.peak-act != "" ? " · " + p.peak-act : ""); horizontal-alignment: right; }
+                    HorizontalLayout {
+                        spacing: 5px;
+                        alignment: end;
+                        Image { source: p.peak-icon; width: 16px; height: 16px; image-fit: contain; }
+                        Label { text: p.peak-name; font-size: 12px; horizontal-stretch: 0; }
+                    }
+                }
+            }
+
+            // Rank at the end of recent acts, oldest on the left
+            if p.acts.length > 0: VerticalLayout {
+                spacing: 6px;
+                Caption { text: "Act history"; }
+                HorizontalLayout {
+                    spacing: 4px;
+                    for a in p.acts: VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 3px;
+                        HorizontalLayout {
+                            alignment: center;
+                            Image { source: a.icon; width: 22px; height: 22px; image-fit: contain; }
+                        }
+                        Text {
+                            text: a.label;
+                            font-family: Theme.font;
+                            font-size: 10px;
+                            color: Theme.muted-foreground;
+                            horizontal-alignment: center;
+                        }
+                    }
+                    if p.acts.length < 6: Rectangle { horizontal-stretch: 6 - p.acts.length; }
+                }
+            }
+
+            if p.matches.length > 0 || p.loadout.length > 0: HorizontalLayout {
+                spacing: 20px;
+                if p.matches.length > 0: VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: start;
+                    spacing: 2px;
+                    Caption { text: "Last matches"; height: 18px; }
+                    for m in p.matches: HorizontalLayout {
+                        height: 20px;
+                        spacing: 8px;
+                        Text {
+                            text: m.result > 0 ? "W" : m.result < 0 ? "L" : "D";
+                            width: 12px;
+                            font-family: Theme.font;
+                            font-size: 12px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                            color: m.result > 0 ? Theme.positive : m.result < 0 ? Theme.negative : Theme.muted-foreground;
+                        }
+                        Label { text: m.map != "" ? m.map : "Unknown map"; font-size: 12px; horizontal-stretch: 1; }
+                        Text {
+                            text: m.delta;
+                            width: 36px;
+                            font-family: Theme.font;
+                            font-size: 12px;
+                            horizontal-alignment: right;
+                            vertical-alignment: center;
+                            color: m.result > 0 ? Theme.positive : m.result < 0 ? Theme.negative : Theme.muted-foreground;
+                        }
+                        Muted { text: m.when; width: 56px; horizontal-alignment: right; }
+                    }
+                }
+
+                if p.loadout.length > 0: VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: start;
+                    spacing: 2px;
+                    Caption { text: "Loadout"; height: 18px; }
+                    for g in p.loadout: HorizontalLayout {
+                        height: 20px;
+                        spacing: 8px;
+                        Muted { text: g.weapon; width: 58px; }
+                        if g.has-color: VerticalLayout {
+                            alignment: center;
+                            Rectangle { width: 6px; height: 6px; border-radius: 3px; background: g.color; }
+                        }
+                        Label {
+                            text: g.skin == "" ? "Standard" : g.skin;
+                            font-size: 12px;
+                            color: g.skin == "" ? Theme.muted-foreground : Theme.foreground;
+                            horizontal-stretch: 1;
+                        }
+                    }
+                }
+            }
+
+            if p.met != "" || p.party-with != "": VerticalLayout {
+                spacing: 6px;
+                Separator { }
+                if p.party-with != "": HorizontalLayout {
+                    spacing: 8px;
+                    VerticalLayout {
+                        alignment: start;
+                        padding-top: 1px;
+                        Icon { source: Icons.users; size: 13px; tint: Theme.muted-foreground; }
+                    }
+                    Muted { text: "Queued with " + p.party-with; wrap: word-wrap; horizontal-stretch: 1; }
+                }
+                if p.met != "": HorizontalLayout {
+                    spacing: 8px;
+                    VerticalLayout {
+                        alignment: start;
+                        padding-top: 1px;
+                        Icon { source: Icons.history; size: 13px; tint: Theme.muted-foreground; }
+                    }
+                    Muted { text: p.met; wrap: word-wrap; horizontal-stretch: 1; }
+                }
+            }
         }
     }
 }
@@ -406,6 +757,21 @@ component MatchPage inherits Rectangle {
         + (Cols.leaderboard ? 1 : 0) + (Cols.winrate ? 1 : 0) + (Cols.recent ? 1 : 0) + (Cols.headshot ? 1 : 0)
         + (Cols.kd ? 1 : 0) + (Cols.earned-rr ? 1 : 0) + (Cols.level ? 1 : 0);
     property <float> k: max(1, min(1.8, (root.width - 24px - 2px - 24px - 8px - (count - 1) * W.gap) / base));
+    // Player card: right of the name column so the names stay hoverable.
+    property <bool> card-open: Hover.index >= 0 && Hover.index < (Hover.ally ? App.ally.length : App.enemy.length);
+    property <PlayerRow> card-row: Hover.ally ? App.ally[Hover.index] : App.enemy[Hover.index];
+    property <int> phase: App.phase;
+    changed phase => { Hover.close(); }
+    Timer {
+        interval: 350ms;
+        running: Hover.want >= 0 && Hover.index < 0;
+        triggered => { Hover.show(); }
+    }
+    Timer {
+        interval: 200ms;
+        running: Hover.index >= 0 && !Hover.pinned && !Hover.card-hover && Hover.want < 0;
+        triggered => { Hover.index = -1; }
+    }
     if App.phase <= 1: WaitingView { width: parent.width; height: parent.height; }
     if App.phase >= 2: ScrollView {
         width: parent.width;
@@ -414,9 +780,15 @@ component MatchPage inherits Rectangle {
             padding: 12px;
             spacing: 10px;
             alignment: start;
-            if App.ally.length > 0: TeamTable { title: App.ally-title; rows: App.ally; tint: Theme.ally; row-h: root.row-h; k: root.k; }
-            if App.enemy.length > 0: TeamTable { title: App.enemy-title; rows: App.enemy; tint: Theme.enemy; row-h: root.row-h; k: root.k; }
+            if App.ally.length > 0: TeamTable { title: App.ally-title; rows: App.ally; tint: Theme.ally; row-h: root.row-h; k: root.k; is-ally: true; }
+            if App.enemy.length > 0: TeamTable { title: App.enemy-title; rows: App.enemy; tint: Theme.enemy; row-h: root.row-h; k: root.k; is-ally: false; }
         }
+    }
+    if App.phase >= 2 && card-open: PlayerCard {
+        x: max(12px, min(root.width - self.width - 12px, 12px + 1px + 12px + W.player * root.k + W.gap));
+        y: max(8px, min(Hover.row-y - root.absolute-position.y, root.height - self.height - 8px));
+        p: root.card-row;
+        pinned: Hover.pinned;
     }
 }
 
@@ -548,6 +920,36 @@ component SettingsPage inherits Rectangle {
                             items: ["System", "Light", "Dark"];
                             current <=> App.theme-index;
                             selected(i) => { App.theme-selected(i); }
+                        }
+                    }
+                    Separator { }
+                    Field {
+                        label: "Updates";
+                        description: App.update-state == 1 ? "Checking for updates…"
+                            : App.update-state == 2 ? "v" + App.version + " is the latest version"
+                            : App.update-state == 3 ? "v" + App.update-version + " is available"
+                            : App.update-state == 4 ? "Downloading v" + App.update-version + "… " + round(App.update-progress * 100) + "%"
+                            : App.update-state == 5 ? App.update-error
+                            : "You're on v" + App.version;
+                        if App.update-state == 3: Button {
+                            variant: 0;
+                            text: "Update";
+                            icon: Icons.download;
+                            has-icon: true;
+                            clicked => { App.update-now(); }
+                        }
+                        if App.update-state == 4: Spinner { size: 16px; }
+                        if App.update-state != 3 && App.update-state != 4: Button {
+                            text: "Check now";
+                            clicked => { App.check-for-updates(); }
+                        }
+                    }
+                    Separator { }
+                    Field {
+                        label: "Check for updates automatically";
+                        Switch {
+                            checked <=> App.check-updates;
+                            toggled => { App.check-updates-toggled(self.checked); }
                         }
                     }
                     Separator { }
@@ -693,6 +1095,30 @@ export component AppWindow inherits Window {
                         text: (App.phase == 3 && App.map-name != "" ? App.map-name + " · " : "")
                             + App.mode + (App.server != "" ? " · " + App.server : "");
                         font-size: 13px;
+                    }
+                }
+                if App.update-state == 3: VerticalLayout {
+                    alignment: center;
+                    Button {
+                        variant: 0;
+                        height: 28px;
+                        text: "Update to v" + App.update-version;
+                        icon: Icons.download;
+                        has-icon: true;
+                        clicked => { App.update-now(); }
+                    }
+                }
+                if App.update-state == 4: HorizontalLayout {
+                    spacing: 6px;
+                    VerticalLayout { alignment: center; Spinner { size: 13px; } }
+                    Muted { text: "Updating " + round(App.update-progress * 100) + "%"; font-size: 13px; }
+                }
+                if App.update-state == 5 && App.update-version != "": VerticalLayout {
+                    alignment: center;
+                    Button {
+                        height: 28px;
+                        text: "Update failed";
+                        clicked => { App.open-releases(); }
                     }
                 }
                 VerticalLayout {

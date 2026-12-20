@@ -19,6 +19,15 @@ pub struct PlayerView {
     /// `None` while ranks are still loading.
     pub data: Option<PlayerData>,
     pub seen: Option<String>,
+    /// Player card art URL (empty when unknown or hidden).
+    pub card: String,
+    pub title: String,
+    /// (weapon, skin, skin tier colour) for the player card.
+    pub loadout: Vec<(String, String, Option<(u8, u8, u8)>)>,
+    /// Names of the other party members in this match.
+    pub party_with: Vec<String>,
+    /// Earlier meetings, e.g. "3 matches · last 2d ago · 2 as teammate".
+    pub met: String,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

@@ -2,7 +2,7 @@
 
 use crate::assets::Catalog;
 use crate::model::{Phase, PlayerView, Snapshot};
-use crate::stats::{MatchStats, PlayerData, RankInfo};
+use crate::stats::{ActRank, MatchStats, PlayerData, RankInfo, RecentMatch};
 
 struct P {
     name: &'static str,
@@ -42,9 +42,38 @@ const ENEMY: [P; 5] = [
 
 const FORM: [&str; 10] = ["WWLWL", "LLWLW", "WWWLW", "LWLLD", "WLWWL", "WWLWW", "LWWLL", "WLDWL", "LLLWL", "WWWWL"];
 
+const ACTS: [&str; 6] = ["E8 A1", "E8 A2", "E8 A3", "E9 A1", "E9 A2", "E9 A3"];
+const MAPS: [&str; 5] = ["Bind", "Haven", "Lotus", "Sunset", "Ascent"];
+const LOADOUT: [(&str, &str, Option<(u8, u8, u8)>); 5] = [
+    ("Vandal", "Reaver", Some((241, 184, 45))),
+    ("Phantom", "Oni", Some((209, 84, 141))),
+    ("Operator", "", None),
+    ("Sheriff", "Sentinels of Light", Some((241, 184, 45))),
+    ("Melee", "Karambit", Some((226, 200, 60))),
+];
+
 fn view(cat: &Catalog, p: &P, is_self: bool, idx: usize) -> PlayerView {
     let agent = cat.agents.values().find(|a| a.name == p.agent);
     let tiers = |t: u32| if t == 0 { None } else { Some(t) };
+    let form: Vec<i8> = FORM[idx % FORM.len()].chars().map(|c| match c { 'W' => 1, 'L' => -1, _ => 0 }).collect();
+    let now = crate::history::now();
+    let acts = ACTS
+        .iter()
+        .enumerate()
+        .map(|(i, label)| {
+            let tier = match i {
+                5 => p.tier,
+                4 => p.prev.max(3),
+                _ => (p.peak as i32 - [2, 1, 0, 1][i.min(3)] - (idx as i32 % 3)).max(3) as u32,
+            };
+            ActRank { label: label.to_string(), tier }
+        })
+        .skip(idx % 3)
+        .collect();
+    let mut cards: Vec<&String> = cat.cards.values().collect();
+    cards.sort();
+    let mut titles: Vec<&String> = cat.titles.values().collect();
+    titles.sort();
     PlayerView {
         puuid: format!("demo-{idx}"),
         name: p.name.into(),
@@ -72,6 +101,8 @@ fn view(cat: &Catalog, p: &P, is_self: bool, idx: usize) -> PlayerView {
                 peak_label: p.peak_label.into(),
                 winrate: Some(p.wr),
                 games: 40 + idx as u32 * 7,
+                wins: (40 + idx as u32 * 7) * p.wr / 100,
+                acts,
             },
             stats: MatchStats {
                 hs: Some(p.hs),
@@ -79,10 +110,32 @@ fn view(cat: &Catalog, p: &P, is_self: bool, idx: usize) -> PlayerView {
                 rr_delta: Some(p.delta),
                 afk_penalty: 0,
                 last_active: None,
-                recent: FORM[idx % FORM.len()].chars().map(|c| match c { 'W' => 1, 'L' => -1, _ => 0 }).collect(),
+                matches: form
+                    .iter()
+                    .enumerate()
+                    .map(|(i, r)| RecentMatch {
+                        map: MAPS[(i + idx) % MAPS.len()].into(),
+                        delta: match r { 1 => 14 + (i as i32 * 5 + idx as i32) % 12, -1 => -(10 + (i as i32 * 3 + idx as i32) % 11), _ => 0 },
+                        start: now - (i as i64 + 1) * 5 * 3600 - idx as i64 * 900,
+                    })
+                    .collect(),
+                recent: form,
             },
         }),
         seen: p.seen.map(str::to_string),
+        card: if p.hidden { String::new() } else { cards.get(idx * 53 % cards.len().max(1)).map(|s| s.to_string()).unwrap_or_default() },
+        title: if p.hidden { String::new() } else { titles.get(idx * 31 % titles.len().max(1)).map(|s| s.to_string()).unwrap_or_default() },
+        loadout: LOADOUT
+            .iter()
+            .enumerate()
+            .map(|(i, (w, s, c))| if (i + idx) % 3 == 2 { (w.to_string(), String::new(), None) } else { (w.to_string(), s.to_string(), *c) })
+            .collect(),
+        party_with: Vec::new(),
+        met: match (is_self, p.party.is_some() && idx < 5, p.seen) {
+            (true, _, _) | (_, true, _) => String::new(),
+            (_, _, Some(_)) => "2 matches · last 3d ago · 2× as teammate · was Sova".into(),
+            _ => "First time you've met".into(),
+        },
     }
 }
 
@@ -98,8 +151,21 @@ pub fn snapshot(cat: &Catalog, _weapon: &str) -> Snapshot {
         server: "Frankfurt".into(),
         ally_title: "Your team".into(),
         enemy_title: "Enemy team".into(),
-        ally: ALLY.iter().enumerate().map(|(i, p)| view(cat, p, i == 0, i)).collect(),
-        enemy: ENEMY.iter().enumerate().map(|(i, p)| view(cat, p, false, i + 5)).collect(),
+        ally: with_parties(ALLY.iter().enumerate().map(|(i, p)| view(cat, p, i == 0, i)).collect()),
+        enemy: with_parties(ENEMY.iter().enumerate().map(|(i, p)| view(cat, p, false, i + 5)).collect()),
         ..Default::default()
     }
+}
+
+fn with_parties(mut v: Vec<PlayerView>) -> Vec<PlayerView> {
+    for i in 0..v.len() {
+        let Some(party) = v[i].party else { continue };
+        v[i].party_with = v
+            .iter()
+            .enumerate()
+            .filter(|(j, o)| *j != i && o.party == Some(party))
+            .map(|(_, o)| if o.is_self { "you".to_string() } else { o.name.clone() })
+            .collect();
+    }
+    v
 }

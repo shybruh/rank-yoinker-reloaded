@@ -276,6 +276,8 @@ pub struct Presence {
     pub queue_id: Option<String>,
     pub provisioning_flow: Option<String>,
     pub account_level: Option<u32>,
+    pub card_id: Option<String>,
+    pub title_id: Option<String>,
 }
 
 impl Presence {
@@ -302,6 +304,8 @@ impl Presence {
             .or_else(|| s(d["matchPresenceData"]["queueId"].clone()))
             .or_else(|| s(d["partyPresenceData"]["queueId"].clone()));
         out.account_level = pick("playerPresenceData", "accountLevel").as_u64().map(|l| l as u32);
+        out.card_id = s(pick("playerPresenceData", "playerCardId"));
+        out.title_id = s(pick("playerPresenceData", "playerTitleId"));
         out
     }
 }
