@@ -11,6 +11,7 @@ mod stats;
 mod update;
 mod view;
 
+use std::rc::Rc;
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
@@ -90,6 +91,8 @@ fn main() -> anyhow::Result<()> {
     }
 
     let (tx, rx) = mpsc::unbounded_channel::<Command>();
+    // Drives the window growing when columns are turned on.
+    let grow = Rc::new(slint::Timer::default());
 
     // ---- callbacks
     let app = ui.global::<App>();
@@ -147,8 +150,10 @@ fn main() -> anyhow::Result<()> {
         let config = config.clone();
         let weak = ui.as_weak();
         let tx = tx.clone();
+        let anim = grow.clone();
         ui.global::<Cols>().on_changed(move || {
             let Some(ui) = weak.upgrade() else { return };
+            fit_window(&ui, &anim);
             let cols = ui.global::<Cols>();
             let mut c = config.write().unwrap();
             let needed_details = c.columns.needs_match_details();
@@ -263,6 +268,8 @@ fn main() -> anyhow::Result<()> {
         });
     }
 
+    // The window opens at `preferred-width`, which already fits the columns.
+    ui.set_min_fit(ui.get_fit_width());
     ui.show()?;
     slint::run_event_loop()?;
     drop(tx);
@@ -311,4 +318,84 @@ fn check_for_updates(
             }
         });
     });
+}
+
+/// Makes the window wide enough for every visible column. Growing is animated
+/// (ease-out over ~180 ms) and slides the window left where needed so it stays
+/// on its monitor. The window's minimum width follows once it's done, so it
+/// never shrinks back to a size that cuts columns off.
+fn fit_window(ui: &AppWindow, anim: &Rc<slint::Timer>) {
+    let window = ui.window();
+    let scale = window.scale_factor();
+    let size = window.size().to_logical(scale);
+    let pos = window.position();
+    let mut need = ui.get_fit_width();
+    anim.stop();
+    if size.width >= need || window.is_maximized() || window.is_fullscreen() {
+        ui.set_min_fit(need);
+        return;
+    }
+
+    // Frame and drop-shadow borders around the client area, in physical px.
+    let frame = (16.0 * scale) as i32;
+    let (from_x, mut to_x) = (pos.x, pos.x);
+    let center = (pos.x + (size.width * scale) as i32 / 2, pos.y + (size.height * scale) as i32 / 2);
+    if let Some((left, _, right, _)) = work_area(center.0, center.1) {
+        // Never wider than the screen, never past its right edge.
+        need = need.min(((right - left - frame) as f32 / scale).floor());
+        let width = (need * scale).ceil() as i32;
+        if pos.x + width + frame > right {
+            to_x = (right - width - frame).max(left);
+        }
+    }
+
+    let (from, height, y) = (size.width, size.height, pos.y);
+    let weak = ui.as_weak();
+    let timer = Rc::downgrade(anim);
+    let start = std::time::Instant::now();
+    const LEN: f32 = 0.18;
+    anim.start(slint::TimerMode::Repeated, Duration::from_millis(8), move || {
+        let Some(ui) = weak.upgrade() else { return };
+        let t = (start.elapsed().as_secs_f32() / LEN).min(1.0);
+        let eased = 1.0 - (1.0 - t).powi(3);
+        let window = ui.window();
+        if to_x != from_x {
+            let x = from_x + ((to_x - from_x) as f32 * eased).round() as i32;
+            window.set_position(slint::PhysicalPosition::new(x, y));
+        }
+        window.set_size(slint::LogicalSize::new((from + (need - from) * eased).ceil(), height));
+        if t >= 1.0 {
+            ui.set_min_fit(need);
+            if let Some(timer) = timer.upgrade() {
+                timer.stop();
+            }
+        }
+    });
+}
+
+/// Work area (the screen minus the taskbar) of the monitor nearest a
+/// physical point, as (left, top, right, bottom).
+#[cfg(windows)]
+fn work_area(x: i32, y: i32) -> Option<(i32, i32, i32, i32)> {
+    use windows_sys::Win32::Foundation::POINT;
+    use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint};
+    // SAFETY: plain Win32 queries with a correctly sized, zeroed MONITORINFO.
+    unsafe {
+        let monitor = MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST);
+        if monitor.is_null() {
+            return None;
+        }
+        let mut info: MONITORINFO = std::mem::zeroed();
+        info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+        if GetMonitorInfoW(monitor, &mut info) == 0 {
+            return None;
+        }
+        let r = info.rcWork;
+        Some((r.left, r.top, r.right, r.bottom))
+    }
+}
+
+#[cfg(not(windows))]
+fn work_area(_x: i32, _y: i32) -> Option<(i32, i32, i32, i32)> {
+    None
 }

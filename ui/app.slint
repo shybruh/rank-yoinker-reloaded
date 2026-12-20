@@ -203,6 +203,18 @@ global W {
     out property <length> level: 32px;
     out property <length> gap: 10px;
     out property <length> row: 36px;
+    // Sum of the visible columns' base widths, and how many there are.
+    out property <length> base: player + (Cols.skin ? skin : 0px) + rank + (Cols.peak ? peak : 0px)
+        + (Cols.previous ? prev : 0px) + (Cols.leaderboard ? lb : 0px) + (Cols.winrate ? wr : 0px)
+        + (Cols.recent ? recent : 0px) + (Cols.headshot ? hs : 0px) + (Cols.kd ? kd : 0px)
+        + (Cols.earned-rr ? delta : 0px) + (Cols.level ? level : 0px);
+    out property <int> count: 2 + (Cols.skin ? 1 : 0) + (Cols.peak ? 1 : 0) + (Cols.previous ? 1 : 0)
+        + (Cols.leaderboard ? 1 : 0) + (Cols.winrate ? 1 : 0) + (Cols.recent ? 1 : 0) + (Cols.headshot ? 1 : 0)
+        + (Cols.kd ? 1 : 0) + (Cols.earned-rr ? 1 : 0) + (Cols.level ? 1 : 0);
+    // Page padding, card border, row padding and scrollbar room around the columns.
+    out property <length> chrome: 24px + 2px + 24px + 8px;
+    // Narrowest window that shows every visible column uncut.
+    out property <length> fit: base + (count - 1) * gap + chrome;
 }
 
 // ------------------------------------------------------------------ table
@@ -749,14 +761,7 @@ component MatchPage inherits Rectangle {
     property <length> row-h: rows == 0 ? W.row : max(W.row, min(56px, (root.height - fixed) / rows));
     // Sum of the visible columns' base widths; they all grow by `k` to fill the page
     // (page padding, card border, row padding and scrollbar room subtracted).
-    property <length> base: W.player + (Cols.skin ? W.skin : 0px) + W.rank + (Cols.peak ? W.peak : 0px)
-        + (Cols.previous ? W.prev : 0px) + (Cols.leaderboard ? W.lb : 0px) + (Cols.winrate ? W.wr : 0px)
-        + (Cols.recent ? W.recent : 0px) + (Cols.headshot ? W.hs : 0px) + (Cols.kd ? W.kd : 0px)
-        + (Cols.earned-rr ? W.delta : 0px) + (Cols.level ? W.level : 0px);
-    property <int> count: 2 + (Cols.skin ? 1 : 0) + (Cols.peak ? 1 : 0) + (Cols.previous ? 1 : 0)
-        + (Cols.leaderboard ? 1 : 0) + (Cols.winrate ? 1 : 0) + (Cols.recent ? 1 : 0) + (Cols.headshot ? 1 : 0)
-        + (Cols.kd ? 1 : 0) + (Cols.earned-rr ? 1 : 0) + (Cols.level ? 1 : 0);
-    property <float> k: max(1, min(1.8, (root.width - 24px - 2px - 24px - 8px - (count - 1) * W.gap) / base));
+    property <float> k: max(1, min(1.8, (root.width - W.chrome - (W.count - 1) * W.gap) / W.base));
     // Player card: right of the name column so the names stay hoverable.
     property <bool> card-open: Hover.index >= 0 && Hover.index < (Hover.ally ? App.ally.length : App.enemy.length);
     property <PlayerRow> card-row: Hover.ally ? App.ally[Hover.index] : App.enemy[Hover.index];
@@ -1032,9 +1037,13 @@ component SettingsPage inherits Rectangle {
 export component AppWindow inherits Window {
     title: "Mabat";
     icon: @image-url("icon.png");
-    preferred-width: 1060px;
+    // Width the enabled columns need; the window grows to it (see main.rs).
+    out property <length> fit-width: max(820px, W.fit);
+    // Raised to fit-width once the window has finished growing.
+    in property <length> min-fit: 820px;
+    preferred-width: max(1060px, W.fit);
     preferred-height: 640px;
-    min-width: 820px;
+    min-width: max(820px, min-fit);
     min-height: 420px;
     background: Theme.background;
     default-font-family: Theme.font;
