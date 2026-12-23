@@ -58,6 +58,11 @@ export struct PlayerRow {
     seen: string,
     // most recent first: 1 win, -1 loss, 0 draw
     recent: [int],
+    // "4 win streak", empty when there is none
+    streak: string,
+    streak-win: bool,
+    // why this may be a smurf, empty when nothing points to it
+    smurf: string,
     // player card details
     card-art: image,
     has-card: bool,
@@ -431,10 +436,15 @@ component PlayerLine inherits Rectangle {
                 Icon { source: Icons.eye-off; size: 12px; tint: Theme.muted-foreground; }
             }
             Label { text: p.name; font-weight: 500; horizontal-stretch: 0; }
-            if p.tag != "": Muted { text: "#" + p.tag; horizontal-stretch: 0; }
+            // The badge needs the room; the player card still has the tag.
+            if p.tag != "" && p.smurf == "": Muted { text: "#" + p.tag; horizontal-stretch: 0; }
             if p.seen != "": VerticalLayout {
                 alignment: center;
                 Badge { text: p.seen; secondary: true; height: 18px; icon: Icons.history; has-icon: true; }
+            }
+            if p.smurf != "": VerticalLayout {
+                alignment: center;
+                Badge { text: "Smurf?"; secondary: true; height: 18px; }
             }
             Rectangle { horizontal-stretch: 1; }
         }
@@ -689,7 +699,15 @@ component PlayerCard inherits Rectangle {
                     horizontal-stretch: 1;
                     alignment: start;
                     spacing: 2px;
-                    Caption { text: "Last matches"; height: 18px; }
+                    HorizontalLayout {
+                        height: 18px;
+                        Caption { text: "Last matches"; horizontal-stretch: 1; }
+                        if p.streak != "": Caption {
+                            text: p.streak;
+                            color: p.streak-win ? Theme.positive : Theme.negative;
+                            horizontal-stretch: 0;
+                        }
+                    }
                     for m in p.matches: HorizontalLayout {
                         height: 20px;
                         spacing: 8px;
@@ -739,9 +757,18 @@ component PlayerCard inherits Rectangle {
                 }
             }
 
-            if p.met != "" || p.party-with != "": VerticalLayout {
+            if p.met != "" || p.party-with != "" || p.smurf != "": VerticalLayout {
                 spacing: 6px;
                 Separator { }
+                if p.smurf != "": HorizontalLayout {
+                    spacing: 8px;
+                    VerticalLayout {
+                        alignment: start;
+                        padding-top: 1px;
+                        Icon { source: Icons.info; size: 13px; tint: Theme.muted-foreground; }
+                    }
+                    Muted { text: "Possible smurf · " + p.smurf; wrap: word-wrap; horizontal-stretch: 1; }
+                }
                 if p.party-with != "": HorizontalLayout {
                     spacing: 8px;
                     VerticalLayout {

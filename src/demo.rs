@@ -34,13 +34,13 @@ const ALLY: [P; 5] = [
 
 const ENEMY: [P; 5] = [
     P { name: "Raze main", tag: "boom", agent: "Raze", tier: 21, rr: 33, peak: 22, peak_label: "E9 A2", prev: 20, wr: 58, hs: 24, kd: 1.22, delta: 23, level: Some(301), skin: "Elderflame", party: Some(1), hidden: false, seen: Some("1×") },
-    P { name: "nightowl", tag: "zzz", agent: "Cypher", tier: 20, rr: 71, peak: 21, peak_label: "E8 A1", prev: 21, wr: 50, hs: 29, kd: 1.10, delta: -6, level: Some(245), skin: "Oni", party: Some(1), hidden: false, seen: None },
+    P { name: "nightowl", tag: "zzz", agent: "Cypher", tier: 20, rr: 71, peak: 21, peak_label: "E8 A1", prev: 21, wr: 68, hs: 29, kd: 1.10, delta: 17, level: Some(43), skin: "Oni", party: Some(1), hidden: false, seen: None },
     P { name: "Fade", tag: "", agent: "Fade", tier: 19, rr: 50, peak: 19, peak_label: "E9 A3", prev: 18, wr: 52, hs: 16, kd: 0.88, delta: 12, level: None, skin: "", party: None, hidden: true, seen: None },
     P { name: "Paper Plane", tag: "fly", agent: "Breach", tier: 18, rr: 92, peak: 20, peak_label: "E6 A3", prev: 18, wr: 47, hs: 21, kd: 1.05, delta: -18, level: Some(512), skin: "Sentinels of Light", party: None, hidden: false, seen: None },
     P { name: "Sunset", tag: "4444", agent: "Viper", tier: 19, rr: 27, peak: 21, peak_label: "E8 A2", prev: 20, wr: 55, hs: 23, kd: 1.16, delta: 20, level: Some(176), skin: "RGX 11z Pro", party: None, hidden: false, seen: None },
 ];
 
-const FORM: [&str; 10] = ["WWLWL", "LLWLW", "WWWLW", "LWLLD", "WLWWL", "WWLWW", "LWWLL", "WLDWL", "LLLWL", "WWWWL"];
+const FORM: [&str; 10] = ["WWLWL", "LLWLW", "WWWLW", "LWLLD", "WLWWL", "WWLWW", "WWWWW", "WLDWL", "LLLWL", "WWWWL"];
 
 const ACTS: [&str; 6] = ["E8 A1", "E8 A2", "E8 A3", "E9 A1", "E9 A2", "E9 A3"];
 const MAPS: [&str; 5] = ["Bind", "Haven", "Lotus", "Sunset", "Ascent"];
@@ -119,6 +119,7 @@ fn view(cat: &Catalog, p: &P, is_self: bool, idx: usize) -> PlayerView {
                         start: now - (i as i64 + 1) * 5 * 3600 - idx as i64 * 900,
                     })
                     .collect(),
+                streak: crate::stats::streak(&form),
                 recent: form,
             },
         }),

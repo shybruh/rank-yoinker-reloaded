@@ -306,6 +306,13 @@ impl Bridge {
             row.kd = st.kd.map(|k| format!("{k:.2}")).unwrap_or_else(|| "—".into()).into();
             let recent: Vec<i32> = st.recent.iter().map(|&r| r as i32).collect();
             row.recent = ModelRc::new(VecModel::from(recent));
+            if let Some(streak) = &st.streak {
+                row.streak = streak.text.clone().into();
+                row.streak_win = streak.win;
+            }
+            if !p.is_self {
+                row.smurf = crate::stats::smurf_hint(p.level, r).unwrap_or_default().into();
+            }
             let matches: Vec<MatchCell> = st
                 .matches
                 .iter()

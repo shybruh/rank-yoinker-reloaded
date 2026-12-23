@@ -21,8 +21,9 @@
 
 - **Live match view.** Updates by itself as you move from the menus to agent select to the match. Just leave it open.
 - **Per-player stats.** Shows each player's agent, rank and RR, peak rank with the act, win rate, account level and the skin on a weapon you pick.
-- **Player cards.** Hover a player to see their rank in past acts, their last five matches with map and RR, their loadout, who they queued with and when you last met them. Click to pin the card, and copy their name#tag from it.
+- **Player cards.** Hover a player to see their rank in past acts, their last five matches with map and RR, any win or loss streak, their loadout, who they queued with and when you last met them. Click to pin the card, and copy their name#tag from it.
 - **Recent form.** Shows each player's last five competitive games as `W L W W L`, newest first.
+- **Smurf hint.** A "Smurf?" badge marks accounts with a very low level for their rank or an unusually high win rate, and the player card says why. It's a guess, not proof.
 - **Parties.** A coloured bar marks players who queued together, on both teams.
 - **Your stats.** The Stats tab sums up your last 20 matches in Competitive, Unrated or Swiftplay: win rate, K/D, combat score, headshot %, first kills, rounds won per side, a trend chart, and your top agents, weapons and maps.
 - **Encounters.** A badge marks people you've played with before. The Encounters tab lists them by when you met, filtered to everyone, people you've met more than once, teammates or opponents. Encounters older than 90 days are forgotten.

@@ -1,6 +1,6 @@
 [package]
 name = "mabat"
-version = "0.5.0"
+version = "0.6.0"
 license = "ISC"
 edition = "2024"
 

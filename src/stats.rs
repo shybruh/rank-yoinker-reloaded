@@ -9,6 +9,12 @@ use crate::assets::{BEFORE_ASCENDANT_SEASONS, Catalog, Seasons};
 
 /// How many past acts the player card shows.
 const ACT_HISTORY: usize = 6;
+/// Matches loaded per player; the streak counts over all of them.
+const FORM_MATCHES: usize = 10;
+/// Matches shown in the Recent column and on the player card.
+const FORM_SHOWN: usize = 5;
+/// Shorter runs than this happen all the time, so they aren't called a streak.
+const MIN_STREAK: usize = 3;
 use crate::riot::RiotClient;
 
 #[derive(Debug, Clone, Default)]
@@ -51,12 +57,56 @@ pub struct MatchStats {
     pub recent: Vec<i8>,
     /// The same matches with map, RR and time, most recent first.
     pub matches: Vec<RecentMatch>,
+    /// e.g. "4 win streak"; `None` when there isn't one.
+    pub streak: Option<Streak>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Streak {
+    pub win: bool,
+    pub text: String,
 }
 
 #[derive(Debug, Clone, Default)]
 pub struct PlayerData {
     pub rank: RankInfo,
     pub stats: MatchStats,
+}
+
+/// The current run of wins or losses. `results` is most recent first.
+pub fn streak(results: &[i8]) -> Option<Streak> {
+    let first = *results.first().filter(|r| **r != 0)?;
+    let len = results.iter().take_while(|r| **r == first).count();
+    if len < MIN_STREAK {
+        return None;
+    }
+    // The run may go back further than the matches we loaded.
+    let more = if len >= FORM_MATCHES { "+" } else { "" };
+    let win = first > 0;
+    Some(Streak { win, text: format!("{len}{more} {} streak", if win { "win" } else { "loss" }) })
+}
+
+/// Why an account looks like a smurf, or `None` when it doesn't. Only a hint:
+/// it goes by level and this act's win rate. Pass the level as shown to the
+/// user, so a hidden one gives nothing away.
+pub fn smurf_hint(level: Option<u32>, rank: &RankInfo) -> Option<String> {
+    let level = level.filter(|l| *l > 0);
+    let below = |max: u32| level.is_some_and(|l| l < max);
+    let wr = rank.winrate.unwrap_or(0);
+    // Ranked opens at level 20, so these have climbed unusually fast.
+    let fast_climb = (rank.tier >= 15 && below(50)) || (rank.tier >= 21 && below(80));
+    let winning = (rank.games >= 10 && wr >= 62 && below(100)) || (rank.games >= 20 && wr >= 70);
+    if !fast_climb && !winning {
+        return None;
+    }
+    let mut why = Vec::new();
+    if let Some(l) = level.filter(|l| *l < 100) {
+        why.push(format!("only level {l}"));
+    }
+    if winning {
+        why.push(format!("{wr}% win rate over {} games", rank.games));
+    }
+    Some(why.join(" · "))
 }
 
 fn season_tier(mmr: &Value, season: Option<&str>) -> (u32, u32, u32) {
@@ -159,7 +209,7 @@ pub async fn fetch_match_stats(
     catalog: &Catalog,
     want_details: bool,
 ) -> MatchStats {
-    let path = format!("/mmr/v1/players/{puuid}/competitiveupdates?startIndex=0&endIndex=5&queue=competitive");
+    let path = format!("/mmr/v1/players/{puuid}/competitiveupdates?startIndex=0&endIndex={FORM_MATCHES}&queue=competitive");
     let Ok((_, updates)) = client.pd(&path).await else { return MatchStats::default() };
     let matches = updates["Matches"].as_array().cloned().unwrap_or_default();
     let Some(summary) = matches.first().cloned() else {
@@ -167,7 +217,7 @@ pub async fn fetch_match_stats(
     };
     // The update feed has no explicit result, so the sign of the RR change
     // stands in for it (a draw can still move RR a little either way).
-    let recent = matches
+    let mut recent: Vec<i8> = matches
         .iter()
         .map(|m| match m["RankedRatingEarned"].as_i64().unwrap_or(0) {
             d if d > 0 => 1,
@@ -175,8 +225,11 @@ pub async fn fetch_match_stats(
             _ => 0,
         })
         .collect();
+    let streak = streak(&recent);
+    recent.truncate(FORM_SHOWN);
     let recent_matches = matches
         .iter()
+        .take(FORM_SHOWN)
         .map(|m| RecentMatch {
             map: catalog.map_by_id(m["MapID"].as_str().unwrap_or_default()).map(|m| m.name.clone()).unwrap_or_default(),
             delta: m["RankedRatingEarned"].as_i64().unwrap_or(0) as i32 - m["AFKPenalty"].as_i64().unwrap_or(0).abs() as i32,
@@ -189,6 +242,7 @@ pub async fn fetch_match_stats(
         afk_penalty: summary["AFKPenalty"].as_i64().unwrap_or(0) as i32,
         last_active: summary["MatchStartTime"].as_i64().map(|t| t / 1000),
         recent,
+        streak,
         ..Default::default()
     };
     if !want_details {
@@ -235,4 +289,39 @@ pub async fn fetch_match_stats(
     let len = details["matchInfo"]["gameLengthMillis"].as_i64().unwrap_or(0);
     out.last_active = start.map(|s| (s + len) / 1000);
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn text(r: &[i8]) -> Option<String> {
+        streak(r).map(|s| s.text)
+    }
+
+    #[test]
+    fn streaks() {
+        assert_eq!(text(&[]), None);
+        assert_eq!(text(&[1, 1, -1]), None);
+        assert_eq!(text(&[0, 1, 1, 1]), None);
+        assert_eq!(text(&[1, 1, 1, -1]).as_deref(), Some("3 win streak"));
+        assert_eq!(text(&[-1, -1, -1, -1, 0, -1]).as_deref(), Some("4 loss streak"));
+        assert_eq!(text(&[-1; FORM_MATCHES]).as_deref(), Some("10+ loss streak"));
+    }
+
+    #[test]
+    fn smurfs() {
+        let rank = |tier, winrate, games| RankInfo { tier, winrate: Some(winrate), games, ..Default::default() };
+        // Low level, high rank.
+        assert_eq!(smurf_hint(Some(34), &rank(18, 50, 30)).as_deref(), Some("only level 34"));
+        // New but ordinary.
+        assert_eq!(smurf_hint(Some(34), &rank(9, 50, 30)), None);
+        // Few games prove nothing.
+        assert_eq!(smurf_hint(Some(60), &rank(12, 100, 4)), None);
+        assert_eq!(smurf_hint(Some(60), &rank(12, 65, 20)).as_deref(), Some("only level 60 · 65% win rate over 20 games"));
+        // Win rate alone needs to be extreme; a hidden or unknown level never counts as low.
+        assert_eq!(smurf_hint(Some(400), &rank(12, 72, 25)).as_deref(), Some("72% win rate over 25 games"));
+        assert_eq!(smurf_hint(None, &rank(24, 60, 50)), None);
+        assert_eq!(smurf_hint(Some(0), &rank(24, 60, 50)), None);
+    }
 }
